@@ -37,22 +37,38 @@ No test project exists. All verification is manual (requires Windows 11 + Explor
 ### Component Map
 
 ```
-App.xaml.cs
-└── MainWindow (WPF host)
-    ├── HookManager          ← orchestrates all hooks; routes hotkey → action
-    │   ├── ExplorerWatcher  ← window-level hook; COM tab manipulation
-    │   ├── Keyboard         ← global keyboard hook (H.Hooks)
-    │   └── Mouse            ← global mouse hook
-    ├── ProfileManager       ← hotkey profiles CRUD, JSON persistence
-    ├── SettingsManager      ← app settings → %APPDATA%\ExplorerTabUtility\settings.json
-    └── UI/Views/            ← WPF views (SystemTrayIcon, TabSearchPopup, HotKeyProfileControl)
+App.xaml.cs                       ← single-instance guard (Mutex), WPF entry
+└── MainWindow                    ← WPF host; wires all managers; hidden by default (tray-only)
+    ├── HookManager               ← orchestrates all hooks; routes hotkey → action (Managers/)
+    │   ├── ExplorerWatcher       ← window-level hook; COM tab manipulation (Hooks/)
+    │   ├── Keyboard              ← global keyboard hook via H.Hooks (Hooks/)
+    │   └── Mouse                 ← global mouse hook (Hooks/)
+    ├── ProfileManager            ← hotkey profiles CRUD, JSON persistence (Managers/)
+    ├── SettingsManager           ← static class; app settings → %APPDATA%\ExplorerTabUtility\settings.json
+    └── UI/Views/                 ← WPF views: SystemTrayIcon, TabSearchPopup, HotKeyProfileControl
 ```
+
+### Data Flow: New Explorer Window → Tab
+
+1. `ExplorerWatcher` subscribes to `ShellWindows.WindowRegistered` COM event.
+2. On new window: hides window, resolves target path via PIDL, calls `OpenTabNavigateWithSelection`.
+3. COM calls run on a dedicated `StaTaskScheduler` thread (never thread-pool).
+4. Window handle → COM `InternetExplorer` object is tracked in `DualKeyDictionary<InternetExplorer, nint?, WindowInfo>`.
 
 ### Key Design Constraints
 
 - **COM threading (STA):** All Shell32/SHDocVw COM calls must run on a `StaTaskScheduler`. Never call COM from a thread-pool thread directly.
-- **Thread safety:** Window handle tracking uses `ConcurrentDictionary` and explicit locks (`_windowEntryDictLock`, `_closedWindowsLock`). Maintain this pattern when adding shared state to `ExplorerWatcher`.
+- **Thread safety:** Window handle tracking uses `DualKeyDictionary` (a custom dual-key wrapper) plus explicit locks (`_windowEntryDictLock`, `_closedWindowsLock`). Maintain this pattern when adding shared state to `ExplorerWatcher`.
 - **Dual-framework:** Code must compile for both `net9.0-windows` and `net481`. Avoid APIs unavailable on .NET Framework 4.8.1 unless guarded by `#if NET`.
+- **Single instance:** `App.xaml.cs` uses a named `Mutex` (`Constants.MutexId`) to prevent multiple instances.
+
+### Key Helpers
+
+- `StaTaskScheduler` — single-threaded STA `TaskScheduler`; the only safe executor for COM calls.
+- `DualKeyDictionary<TPrimary, TOptional, TValue>` — custom dictionary supporting lookup by primary key (`InternetExplorer` COM object) or optional secondary key (tab `nint` handle). Lives in `Models/`.
+- `ProcessWatcher` — polls `Process.GetProcessesByName` on a timer to detect Explorer crash/restart; fires `ProcessTerminated` / `ProcessCreated` events.
+- `ShellPathComparer` — PIDL-based path equivalence; use this instead of string comparison for shell paths.
+- `Helper.HiddenWindows` — `ConcurrentDictionary<nint, RECT?>` of windows currently hidden during tab conversion; guards against theme flicker.
 
 ### Adding a New Hotkey Action
 
@@ -62,13 +78,13 @@ App.xaml.cs
 
 ### Settings Persistence
 
-`SettingsManager` (static class) loads/saves `AppSettings` as JSON on startup/change. Settings file: `%APPDATA%\ExplorerTabUtility\settings.json`. Hotkey profiles are serialized as part of `AppSettings` via `HotKeyActionJsonConverter`.
+`SettingsManager` (static class) loads/saves `AppSettings` as JSON on startup/change. Settings file: `%APPDATA%\ExplorerTabUtility\settings.json`. Hotkey profiles are serialized separately via `HotKeyActionJsonConverter` and stored in `HotKeyProfiles.json` in the same directory.
 
 ### COM Interop Entry Points
 
 - `ExplorerWatcher` — uses `ShellWindows` COM collection to enumerate/monitor Explorer instances
 - `Interop/` — raw COM interface definitions (`IShellBrowser`, `IShellFolder`, `IAccessible`)
-- `WinAPI/WinApi.cs` — all P/Invoke declarations
+- `WinAPI/WinApi.cs` — all P/Invoke declarations; tab switching uses `WM_COMMAND 0xA221` (undocumented Explorer command for CTRL+1…n)
 
 ## Known Limitations / 已知限制
 
