@@ -331,8 +331,12 @@ public class ExplorerWatcher : IHook
         
         if (!WinApi.IsWindowHasClassName(hWnd, "CabinetWClass")) return;
 
-        if (_windowEntryDict.Count < 2 || Helper.IsCtrlShiftDown()) return;
+        if (_windowEntryDict.Count < 2 || !HasOtherExplorerWindow(hWnd) || Helper.IsCtrlShiftDown()) return;
         Helper.HideWindow(hWnd, SettingsManager.HaveThemeIssue);
+    }
+    private static bool HasOtherExplorerWindow(nint hWnd)
+    {
+        return Helper.GetAllExplorerWindows().Any(window => window != hWnd);
     }
     private InternetExplorer? GetRecentlyCreatedWindow(out WindowInfo? windowInfo)
     {
@@ -375,12 +379,14 @@ public class ExplorerWatcher : IHook
 
         var showAgain = true;
         nint hWnd = 0;
+        InternetExplorer? window = null;
+        WindowInfo? windowInfo = null;
+        var eventsHooked = false;
         try
         {
             var shouldOpenAsWindow = Helper.IsCtrlShiftDown();
 
-            WindowInfo windowInfo = null!;
-            var window = await Helper.DoUntilNotDefaultAsync(() => GetRecentlyCreatedWindow(out windowInfo!), 2_500, 70);
+            window = await Helper.DoUntilNotDefaultAsync(() => GetRecentlyCreatedWindow(out windowInfo!), 2_500, 70);
             if (window == null) return;
 
             _ = GetTabHandle(window);
@@ -390,7 +396,17 @@ public class ExplorerWatcher : IHook
             if (shouldOpenAsWindow)
             {
                 PreventWindowHiding(hWnd);
-                HookWindowEvents(window, windowInfo);
+                HookWindowEvents(window, windowInfo!);
+                eventsHooked = true;
+                return;
+            }
+
+            if (!HasOtherExplorerWindow(hWnd))
+            {
+                showAgain = false;
+                PreventWindowHiding(hWnd);
+                HookWindowEvents(window, windowInfo!);
+                eventsHooked = true;
                 return;
             }
             
@@ -400,14 +416,15 @@ public class ExplorerWatcher : IHook
             if (location.StartsWith("shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"))
             {
                 PreventWindowHiding(hWnd);
-                RemoveWindowAndUnhookEvents(window, windowInfo);
+                RemoveWindowAndUnhookEvents(window, windowInfo!);
                 return;
             }
 
             // Check if this is a single tab window and there are other windows
+            var mainWindowHWnd = GetMainWindowHWnd(hWnd);
             var shouldReopenAsTab = (_isForcingTabs || _reuseTabs) &&
-                                    _windowEntryDict.Count > 1 &&
-                                    hWnd != _mainWindowHandle &&
+                                    mainWindowHWnd != 0 &&
+                                    hWnd != mainWindowHWnd &&
                                     Helper.GetAllExplorerTabs(hWnd).Take(2).Count() == 1;
 
             if (shouldReopenAsTab)
@@ -426,10 +443,10 @@ public class ExplorerWatcher : IHook
             {
                 showAgain = false;
 
-                _ = OpenTabNavigateWithSelection(new WindowRecord(location, hWnd, GetSelectedItems(window)), _mainWindowHandle);
+                _ = OpenTabNavigateWithSelection(new WindowRecord(location, hWnd, GetSelectedItems(window)), mainWindowHWnd);
 
                 window.Quit();
-                RemoveWindowAndUnhookEvents(window, windowInfo);
+                RemoveWindowAndUnhookEvents(window, windowInfo!);
                 return;
             }
 
@@ -441,9 +458,23 @@ public class ExplorerWatcher : IHook
                     SelectItems(window, closedWindow!.SelectedItems);
             }
 
-            HookWindowEvents(window, windowInfo);
+            HookWindowEvents(window, windowInfo!);
+            eventsHooked = true;
         }
-        catch {/**/}
+        catch
+        {
+            if (!eventsHooked && window != null && windowInfo != null)
+            {
+                try
+                {
+                    RemoveWindowAndUnhookEvents(window, windowInfo);
+                }
+                catch
+                {
+                    //
+                }
+            }
+        }
         finally
         {
             if (showAgain && hWnd != 0)
