@@ -8,7 +8,7 @@ namespace ExplorerTabUtility.UI.Views.Desktop;
 
 internal static class DesktopGroupPlacement
 {
-    public const int HeaderHeight = 36;
+    public const int HeaderHeight = 40;
     public const int MinimumWidth = 200;
     public const int MinimumHeight = 120;
     private const int SnapDistance = 16;
@@ -57,6 +57,34 @@ internal static class DesktopGroupPlacement
         var width = Scale(bounds.Width, dpi, monitor.Dpi);
         var height = Scale(group.ExpandedHeight > 0 ? group.ExpandedHeight : bounds.Height, dpi, monitor.Dpi);
         return Fit(new DesktopBounds(x, y, width, height), monitor);
+    }
+
+    internal static DesktopBounds PlaceNew(DesktopBounds size, DesktopMonitor monitor, Point anchor,
+        IEnumerable<DesktopBounds> existing)
+    {
+        var step = Math.Max(1, Scale(24, 96, monitor.Dpi));
+        var width = Scale(size.Width, 96, monitor.Dpi);
+        var height = Scale(size.Height, 96, monitor.Dpi);
+        var origin = Fit(new DesktopBounds(anchor.X + step, anchor.Y + step, width, height), monitor);
+        var occupied = new HashSet<Point>(existing.Select(bounds => new Point(bounds.X, bounds.Y)));
+        if (!occupied.Contains(new Point(origin.X, origin.Y)))
+            return origin;
+
+        // 以可见的间距错开左上角，靠边时也沿工作区内侧搜索。
+        var directions = new[] { new Point(1, 0), new Point(0, 1), new Point(-1, 0), new Point(0, -1),
+            new Point(1, 1), new Point(-1, 1), new Point(1, -1), new Point(-1, -1) };
+        for (var ring = 1; ring <= occupied.Count; ring++)
+        {
+            foreach (var direction in directions)
+            {
+                var candidate = Fit(new DesktopBounds(origin.X + direction.X * step * ring,
+                    origin.Y + direction.Y * step * ring, width, height), monitor);
+                if (!occupied.Contains(new Point(candidate.X, candidate.Y)))
+                    return candidate;
+            }
+        }
+
+        return origin;
     }
 
     internal static void ResetToPrimary(IEnumerable<DesktopGroupModel> groups, DesktopMonitor primary)

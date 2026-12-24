@@ -59,6 +59,11 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Style x:Key="HeaderActionButton" TargetType="Button" BasedOn="{StaticResource GroupButton}">
+                <Setter Property="MinWidth" Value="22" />
+                <Setter Property="Width" Value="22" />
+                <Setter Property="Height" Value="26" />
+            </Style>
             <!-- 4px 极细圆角滚动条：无箭头按钮，平时隐藏，鼠标移入内容区后淡入 -->
             <Style x:Key="ThinThumb" TargetType="Thumb">
                 <Setter Property="Template">
@@ -175,25 +180,26 @@
             TextElement.Foreground="{DynamicResource DesktopGroupText}">
         <Grid x:Name="LayoutRoot">
             <Grid.RowDefinitions>
-                <RowDefinition Height="34" />
+                <RowDefinition Height="38" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <Grid x:Name="Header" Grid.Row="0" Background="Transparent" Margin="4,0"
                   MouseLeftButtonDown="Header_MouseLeftButtonDown" MouseMove="Header_MouseMove"
                   MouseLeftButtonUp="Header_MouseLeftButtonUp" LostMouseCapture="Header_LostMouseCapture">
-                <!-- 组名在标题按钮之间居中，双击原地重命名 -->
-                <TextBlock x:Name="TitleText" HorizontalAlignment="Center" Margin="30,0,118,0" FontSize="14"
-                           TextTrimming="CharacterEllipsis" FontWeight="SemiBold"
-                           Effect="{DynamicResource DesktopGroupTextHalo}"
-                           MouseLeftButtonDown="TitleText_MouseLeftButtonDown" />
-                <TextBox x:Name="TitleEditor" Visibility="Collapsed" FontWeight="SemiBold" FontSize="14"
-                         HorizontalAlignment="Center" MinWidth="140" MaxWidth="260"
-                         Background="{DynamicResource DesktopGroupHover}" BorderThickness="0"
-                         Foreground="{DynamicResource DesktopGroupText}"
-                         CaretBrush="{DynamicResource DesktopGroupText}" SelectionBrush="#4DFFFFFF"
-                         Padding="6,2" VerticalAlignment="Center"
-                         LostFocus="TitleEditor_LostFocus" KeyDown="TitleEditor_KeyDown"
-                         AutomationProperties.Name="分组标题编辑" />
+                <!-- 两侧等宽留白，给悬停按钮留出空间，同时将组名固定在卡片中心。 -->
+                <Grid Margin="90,0" ClipToBounds="True">
+                    <TextBlock x:Name="TitleText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="15" FontWeight="Normal" Foreground="{DynamicResource DesktopGroupText}"
+                               TextTrimming="CharacterEllipsis" MouseLeftButtonDown="TitleText_MouseLeftButtonDown" />
+                    <TextBox x:Name="TitleEditor" Visibility="Collapsed" FontWeight="Normal" FontSize="15"
+                             HorizontalAlignment="Stretch" MaxWidth="260" TextAlignment="Center"
+                             Background="{DynamicResource DesktopGroupHover}" BorderThickness="0"
+                             Foreground="{DynamicResource DesktopGroupText}"
+                             CaretBrush="{DynamicResource DesktopGroupText}" SelectionBrush="#4DFFFFFF"
+                             Padding="6,2" VerticalAlignment="Center"
+                             LostFocus="TitleEditor_LostFocus" KeyDown="TitleEditor_KeyDown"
+                             AutomationProperties.Name="分组标题编辑" />
+                </Grid>
                 <StackPanel Style="{StaticResource HoverFadeButtons}" HorizontalAlignment="Left">
                     <Button x:Name="FoldButton" Width="26" Height="26" MinWidth="26" Opacity="1"
                             FontFamily="Segoe MDL2 Assets" FontSize="12" FontWeight="Normal"
@@ -201,14 +207,14 @@
                 </StackPanel>
                 <StackPanel Style="{StaticResource HoverFadeButtons}" HorizontalAlignment="Right">
                     <Button Content="&#xE721;" FontFamily="Segoe MDL2 Assets" ToolTip="搜索组内项 (Ctrl+F)"
-                            AutomationProperties.Name="搜索组内项" Style="{StaticResource GroupButton}"
+                            AutomationProperties.Name="搜索组内项" Style="{StaticResource HeaderActionButton}"
                             Click="SearchButton_Click" />
                     <Button Content="+" ToolTip="添加" AutomationProperties.Name="添加"
-                            Style="{StaticResource GroupButton}" Click="AddButton_Click" />
+                            Style="{StaticResource HeaderActionButton}" Click="AddButton_Click" />
                     <Button x:Name="PinButton" FontFamily="Segoe MDL2 Assets"
-                            Style="{StaticResource GroupButton}" Click="PinButton_Click" />
+                            Style="{StaticResource HeaderActionButton}" Click="PinButton_Click" />
                     <Button Content="⋯" ToolTip="分组菜单" AutomationProperties.Name="分组菜单"
-                            Style="{StaticResource GroupButton}" Click="GroupMenu_Click" />
+                            Style="{StaticResource HeaderActionButton}" Click="GroupMenu_Click" />
                 </StackPanel>
             </Grid>
             <Grid Grid.Row="1" x:Name="Contents" Margin="4,0,4,3">

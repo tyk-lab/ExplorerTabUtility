@@ -18,7 +18,7 @@ internal sealed class GroupItemViewModel
         Item = item;
         Exists = exists;
         Name = string.IsNullOrWhiteSpace(item.DisplayName)
-            ? GetName(item.TargetPath, showExtension || isDirectory)
+            ? GetName(item.OriginalDesktopPath ?? item.TargetPath, showExtension || isDirectory)
             : item.DisplayName!;
     }
 

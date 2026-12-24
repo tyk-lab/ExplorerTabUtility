@@ -23,6 +23,7 @@ internal sealed class DesktopGroupManager : IDisposable
     private readonly ExplorerWatcher _explorerWatcher;
     private readonly Dispatcher _dispatcher;
     private readonly DesktopGroupStore _store = new();
+    private readonly DesktopStowage _stowage = new();
     private readonly IconCache _icons = new();
     private readonly Dictionary<Guid, DesktopGroupWindow> _windows = new();
     private readonly DispatcherTimer _writeTimer;
@@ -310,7 +311,9 @@ internal sealed class DesktopGroupManager : IDisposable
             return;
         }
 
-        var group = new DesktopGroupModel { GroupType = type };
+        var hasCursor = WinAPI.WinApi.GetCursorPos(out var cursor);
+        var cursorDevice = hasCursor ? DesktopSurface.ReadMonitorDevice(cursor) : null;
+        var group = new DesktopGroupModel { GroupType = type, IsPinned = false };
         if (type == GroupType.FolderPortal)
         {
             var path = DesktopGroupDialogs.ChooseFolder();
@@ -335,16 +338,11 @@ internal sealed class DesktopGroupManager : IDisposable
         if (monitors.Count > 0)
         {
             var fallback = origin?.VisibleBounds ?? group.Bounds;
-            var monitor = WinAPI.WinApi.GetCursorPos(out var cursor)
-                ? DesktopGroupPlacement.MonitorAt(monitors, cursor, fallback)
-                : DesktopGroupPlacement.ChooseMonitor(monitors, fallback, string.Empty);
-            var area = monitor.WorkArea!;
-            var offset = 24 + config.Groups.Count % 8 * 24;
-            var left = origin?.VisibleBounds.X + 24 ?? area.X + offset;
-            var top = origin?.VisibleBounds.Y + 24 ?? area.Y + offset;
-            group.Bounds = DesktopGroupPlacement.Fit(new DesktopBounds(left, top,
-                DesktopGroupPlacement.Scale(group.Bounds.Width, 96, monitor.Dpi),
-                DesktopGroupPlacement.Scale(group.ExpandedHeight, 96, monitor.Dpi)), monitor);
+            var monitor = DesktopGroupPlacement.ChooseMonitor(monitors, fallback, cursorDevice ?? string.Empty);
+            var anchor = hasCursor ? cursor : new System.Drawing.Point(
+                origin?.VisibleBounds.X ?? monitor.WorkArea!.X, origin?.VisibleBounds.Y ?? monitor.WorkArea!.Y);
+            group.Bounds = DesktopGroupPlacement.PlaceNew(group.Bounds, monitor, anchor,
+                config.Groups.Select(existing => existing.Bounds));
             group.ExpandedHeight = group.Bounds.Height;
             group.Monitor = monitor;
         }
@@ -356,16 +354,30 @@ internal sealed class DesktopGroupManager : IDisposable
 
     public void DeleteGroup(DesktopGroupModel group)
     {
-        if (_config?.Groups.Remove(group) != true)
+        var groups = _config?.Groups;
+        var index = groups?.IndexOf(group) ?? -1;
+        if (groups == null || index < 0)
             return;
+
+        try
+        {
+            if (group.GroupType == GroupType.CustomGroup)
+                _stowage.RestoreAll(group, () => PersistItems(group));
+        }
+        finally
+        {
+            UpdateOrder(group);
+        }
+
+        groups.RemoveAt(index);
+        try { PersistConfiguration(); }
+        catch { groups.Insert(index, group); throw; }
 
         if (_windows.TryGetValue(group.GroupId, out var window))
         {
             _windows.Remove(group.GroupId);
             window.CloseIfOpen();
         }
-
-        SaveNow();
     }
 
     /// <summary>
@@ -406,18 +418,40 @@ internal sealed class DesktopGroupManager : IDisposable
 
     public void AddPaths(DesktopGroupModel group, IEnumerable<string> paths, GroupItem? anchor, bool after = false)
     {
-        var existing = new HashSet<string>(group.Items.Select(item => item.TargetPath),
-            StringComparer.OrdinalIgnoreCase);
-        var added = paths.Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(Path.GetFullPath)
-            .Where(existing.Add)
-            .Select(path => new GroupItem { TargetPath = path }).ToList();
+        var sources = paths.Where(path => !string.IsNullOrWhiteSpace(path)).Select(DesktopStowage.Normalize)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var index = InsertionIndex(group.Items, anchor, after);
+        try
+        {
+            foreach (var path in sources)
+            {
+                var existing = group.Items.FirstOrDefault(item => DesktopStowage.SamePath(item.TargetPath, path));
+                var item = existing ?? new GroupItem { TargetPath = path };
+                if (group.GroupType == GroupType.CustomGroup && _stowage.IsDesktopItem(path))
+                {
+                    _stowage.Stow(group, item, index, () => PersistItems(group));
+                }
+                else if (existing == null)
+                {
+                    group.Items.Insert(index, item);
+                    try { PersistItems(group); }
+                    catch { group.Items.Remove(item); throw; }
+                }
 
-        if (added.Count == 0)
-            return;
+                if (existing == null)
+                    index++;
+            }
+        }
+        finally
+        {
+            UpdateOrder(group);
+        }
+    }
 
-        group.Items.InsertRange(InsertionIndex(group.Items, anchor, after), added);
-        ItemsChanged(group);
+    public void RemoveItem(DesktopGroupModel group, GroupItem item)
+    {
+        try { _stowage.Remove(group, item, () => PersistItems(group)); }
+        finally { UpdateOrder(group); }
     }
 
     public void MoveItem(DesktopGroupModel source, DesktopGroupModel target,
@@ -430,13 +464,27 @@ internal sealed class DesktopGroupManager : IDisposable
                 string.Equals(other.TargetPath, item.TargetPath, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("目标分组已有同一路径的引用。");
 
-        source.Items.Remove(item);
+        var index = source.Items.IndexOf(item);
+        source.Items.RemoveAt(index);
         target.Items.Insert(InsertionIndex(target.Items, anchor, after), item);
-        UpdateOrder(source);
-        if (!ReferenceEquals(source, target))
-            UpdateOrder(target);
-
-        SaveNow();
+        try
+        {
+            SetSortOrder(source);
+            SetSortOrder(target);
+            PersistConfiguration();
+        }
+        catch
+        {
+            target.Items.Remove(item);
+            source.Items.Insert(index, item);
+            throw;
+        }
+        finally
+        {
+            UpdateOrder(source);
+            if (!ReferenceEquals(source, target))
+                UpdateOrder(target);
+        }
     }
 
     private static int InsertionIndex(List<GroupItem> items, GroupItem? anchor, bool after)
@@ -453,11 +501,21 @@ internal sealed class DesktopGroupManager : IDisposable
 
     private void UpdateOrder(DesktopGroupModel group)
     {
-        for (var index = 0; index < group.Items.Count; index++)
-            group.Items[index].SortOrder = index;
-
+        SetSortOrder(group);
         if (_windows.TryGetValue(group.GroupId, out var window))
             window.RefreshItems();
+    }
+
+    private static void SetSortOrder(DesktopGroupModel group)
+    {
+        for (var index = 0; index < group.Items.Count; index++)
+            group.Items[index].SortOrder = index;
+    }
+
+    private void PersistItems(DesktopGroupModel group)
+    {
+        SetSortOrder(group);
+        PersistConfiguration();
     }
 
     public IEnumerable<DesktopBounds> OtherBounds(DesktopGroupWindow origin) =>
@@ -479,7 +537,13 @@ internal sealed class DesktopGroupManager : IDisposable
             else
             {
                 foreach (var item in group.Items)
-                    items.Add(new LauncherGroupItem(group.Title, item.TargetPath, item.DisplayName, mapped: false));
+                {
+                    var name = item.DisplayName;
+                    if (string.IsNullOrWhiteSpace(name) && item.OriginalDesktopPath is { } original)
+                        name = GroupItemViewModel.GetName(original, Directory.Exists(item.TargetPath));
+
+                    items.Add(new LauncherGroupItem(group.Title, item.TargetPath, name, mapped: false));
+                }
             }
         }
 
@@ -576,8 +640,7 @@ internal sealed class DesktopGroupManager : IDisposable
 
         try
         {
-            _store.Save(_config);
-            _dirty = false;
+            PersistConfiguration();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -585,6 +648,14 @@ internal sealed class DesktopGroupManager : IDisposable
             foreach (var window in _windows.Values)
                 window.ShowError(Status!);
         }
+    }
+
+    private void PersistConfiguration()
+    {
+        _dirty = true;
+        _store.Save(_config!);
+        _dirty = false;
+        _writeTimer.Stop();
     }
 
     private void RecordError(string title, Exception error)

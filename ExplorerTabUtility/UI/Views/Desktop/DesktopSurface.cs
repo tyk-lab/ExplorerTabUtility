@@ -164,6 +164,14 @@ internal sealed class DesktopSurface
         }
     }
 
+    internal static string? ReadMonitorDevice(System.Drawing.Point point)
+    {
+        const uint nearestMonitor = 2;
+        var monitor = WinApi.MonitorFromPoint(point, nearestMonitor);
+        var info = new WinApi.MonitorInfo { Size = Marshal.SizeOf(typeof(WinApi.MonitorInfo)) };
+        return monitor != 0 && WinApi.GetMonitorInfo(monitor, ref info) ? info.Device : null;
+    }
+
     public static List<DesktopMonitor> ReadMonitors()
     {
         var monitors = new List<DesktopMonitor>();

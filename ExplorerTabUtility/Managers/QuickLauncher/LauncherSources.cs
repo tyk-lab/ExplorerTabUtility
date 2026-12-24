@@ -41,8 +41,8 @@ internal sealed class LauncherSources
         foreach (var location in new[] { Environment.SpecialFolder.DesktopDirectory,
             Environment.SpecialFolder.CommonDesktopDirectory })
         {
-            foreach (var entry in ReadFolder(Environment.GetFolderPath(location),
-                LauncherSource.Desktop, null, cancellation))
+            foreach (var entry in ReadFolder(Environment.GetFolderPath(location), LauncherSource.Desktop,
+                null, cancellation, hideStowage: location == Environment.SpecialFolder.DesktopDirectory))
                 yield return entry;
         }
     }
@@ -72,11 +72,13 @@ internal sealed class LauncherSources
     }
 
     private IEnumerable<LauncherEntry> ReadFolder(string folder, LauncherSource source,
-        string? group, CancellationToken cancellation)
+        string? group, CancellationToken cancellation, bool hideStowage = false)
     {
         foreach (var path in Walk(folder, recursive: false, cancellation))
         {
-            if (Path.GetFileName(path).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+            var name = Path.GetFileName(path);
+            if (name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)
+                || (hideStowage && name.Equals(DesktopStowage.HiddenFolder, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             var entry = FromPath(path, source, group);

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -105,12 +106,10 @@ public partial class DesktopGroupWindow
                 item.Item.DisplayName = name;
                 _manager.ItemsChanged(Group);
             });
-            var remove = AddCommand(menu, "从分组移除", () =>
-            {
-                if (Group.Items.Remove(item.Item))
-                    _manager.ItemsChanged(Group);
-            });
-            remove.ToolTip = "移除此引用，磁盘上的原文件会保留。";
+            var stowed = item.Item.IsStowedFromDesktop;
+            var remove = AddCommand(menu, stowed ? "移回桌面" : "从分组移除",
+                () => _manager.RemoveItem(Group, item.Item));
+            remove.ToolTip = stowed ? "将项目移回当前用户的桌面。" : "移除此引用，磁盘上的原文件会保留。";
         }
 
         ShowMenu(menu, tile ?? (FrameworkElement)Tiles, atPointer: true);
@@ -333,7 +332,11 @@ public partial class DesktopGroupWindow
         menu.Items.Add(new Separator());
         AddCommand(menu, "删除此分组…", () =>
         {
-            var answer = MessageBox.Show($"删除分组「{Group.Title}」？磁盘上的文件与文件夹会保留。",
+            var count = Group.Items.Count(item => item.IsStowedFromDesktop);
+            var details = count > 0
+                ? $"该分组包含 {count} 个从桌面收纳的项目，删除分组前会自动将它们还原回桌面。"
+                : "磁盘上的文件与文件夹会保留。";
+            var answer = MessageBox.Show($"删除分组「{Group.Title}」？\n\n{details}",
                 "删除桌面分组", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (answer == MessageBoxResult.Yes)
                 _manager.DeleteGroup(Group);
