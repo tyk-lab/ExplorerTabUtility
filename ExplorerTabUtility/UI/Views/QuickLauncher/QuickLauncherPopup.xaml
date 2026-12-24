@@ -1,0 +1,93 @@
+<Window x:Class="ExplorerTabUtility.UI.Views.QuickLauncher.QuickLauncherPopup"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="快速搜索" Width="620" SizeToContent="Height" WindowStartupLocation="Manual"
+        WindowStyle="None" ResizeMode="NoResize" Topmost="True" ShowInTaskbar="False"
+        Background="Transparent" AllowsTransparency="True" FontFamily="Segoe UI, Microsoft YaHei UI"
+        Foreground="#20242A" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        PreviewKeyDown="HandleKey" Deactivated="HideOnDeactivate">
+    <Window.Resources>
+        <Style x:Key="LauncherRow" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}" CornerRadius="8">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#55FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#C7FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="LaunchClicked" />
+        </Style>
+    </Window.Resources>
+
+    <Border CornerRadius="12" BorderThickness="1" BorderBrush="#BCFFFFFF"
+            Background="#E5E6E8EB" Padding="12">
+        <StackPanel>
+            <Border CornerRadius="8" Background="#85FFFFFF" Padding="12,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Path Width="18" Height="18" Margin="1,0,11,0" Stretch="Uniform"
+                          VerticalAlignment="Center" Stroke="#535B67" StrokeThickness="1.7"
+                          Data="M 12,7 A 5,5 0 1 1 2,7 A 5,5 0 1 1 12,7 M 11,11 L 16,16" />
+                    <TextBox x:Name="SearchBox" Grid.Column="1" MinHeight="34" Padding="1,0"
+                             AutomationProperties.Name="快速搜索" FontSize="21"
+                             VerticalContentAlignment="Center" Background="Transparent"
+                             Foreground="#20242A" CaretBrush="#20242A" BorderThickness="0"
+                             TextChanged="QueryChanged"
+                             Style="{x:Null}" />
+                </Grid>
+            </Border>
+            <TextBlock x:Name="Hint" Margin="6,11,6,3" Foreground="#454C56"
+                       FontSize="13" TextWrapping="Wrap" />
+            <ListBox x:Name="Results" ItemContainerStyle="{StaticResource LauncherRow}"
+                     Margin="0,5,0,0" MaxHeight="414" Padding="0"
+                     Background="Transparent" BorderThickness="0" Focusable="False"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     KeyboardNavigation.TabNavigation="None">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid MinHeight="36">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="40" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" MaxWidth="135" />
+                            </Grid.ColumnDefinitions>
+                            <Image Width="30" Height="30" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{Binding Entry.Name}" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="#20242A" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Entry.Subtitle}" FontSize="11" Foreground="#4F5763"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <Border Grid.Column="2" VerticalAlignment="Center" Padding="7,3"
+                                    Background="#70FFFFFF" CornerRadius="6">
+                                <TextBlock Text="{Binding Entry.SourceLabel}" FontSize="11" Foreground="#444D59"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Border>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </StackPanel>
+    </Border>
+</Window>

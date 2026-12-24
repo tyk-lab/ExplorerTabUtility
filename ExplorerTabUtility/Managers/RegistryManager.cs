@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using Microsoft.Win32;
 using ExplorerTabUtility.Helpers;
 
@@ -10,24 +11,37 @@ public static class RegistryManager
     private const string StartupApprovedKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string ExplorerAdvancedKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
     private static readonly string? ExecutablePath = Helper.GetExecutablePath();
+    public static event EventHandler<PropertyChangedEventArgs>? StaticPropertyChanged;
     public static bool IsStartupEnabled => IsInStartup() && IsStartupApprovedEnabled();
 
-    public static void ToggleStartup()
+    public static void ToggleStartup() => SetStartup(!IsStartupEnabled);
+
+    public static void SetStartup(bool enable)
     {
-        if (IsStartupEnabled)
-            RemoveFromStartup();
-        else
+        if (enable)
             AddToStartup();
+        else
+            RemoveFromStartup();
+
+        SettingsManager.SyncStartupSetting(IsStartupEnabled);
+        StaticPropertyChanged?.Invoke(null, new PropertyChangedEventArgs(nameof(IsStartupEnabled)));
     }
 
     private static bool IsInStartup()
     {
         if (string.IsNullOrWhiteSpace(ExecutablePath)) return false;
 
-        // Check if the application exists in the Run registry key and has the correct executable location
+        // Check if the application exists in the Run registry key and has the correct executable location.
+        // Tolerate quoted values (written by the installer or Task Manager) so the state does not desync.
         using var key = OpenCurrentUserKey(RunKeyPath, false);
         var value = key?.GetValue(Constants.AppName) as string;
-        return string.Equals(value, ExecutablePath, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(NormalizeRunValue(value), ExecutablePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? NormalizeRunValue(string? value)
+    {
+        value = value?.Trim().Trim('"');
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
     private static bool IsStartupApprovedEnabled()
@@ -42,16 +56,18 @@ public static class RegistryManager
     {
         if (string.IsNullOrWhiteSpace(ExecutablePath)) return;
 
-        // Add to Run registry key
-        using var runKey = OpenCurrentUserKey(RunKeyPath, true);
-        runKey?.SetValue(Constants.AppName, ExecutablePath);
+        // Add to Run registry key. The path must be quoted: an unquoted value whose path contains
+        // spaces (e.g. "C:\Program Files\..." or a user profile with spaces) fails to launch at logon.
+        using var runKey = Registry.CurrentUser.CreateSubKey(RunKeyPath);
+        runKey.SetValue(Constants.AppName, $"\"{ExecutablePath}\"");
 
-        // Create enabled entry in StartupApproved
+        // Create enabled entry in StartupApproved. CreateSubKey because the key may not exist yet;
+        // OpenSubKey would return null and silently skip the write.
         var enabledData = new byte[12];
         enabledData[0] = 0x02; // Even value for enabled
 
-        using var approvedKey = OpenCurrentUserKey(StartupApprovedKeyPath, true);
-        approvedKey?.SetValue(Constants.AppName, enabledData, RegistryValueKind.Binary);
+        using var approvedKey = Registry.CurrentUser.CreateSubKey(StartupApprovedKeyPath);
+        approvedKey.SetValue(Constants.AppName, enabledData, RegistryValueKind.Binary);
     }
 
     private static void RemoveFromStartup()

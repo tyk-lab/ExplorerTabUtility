@@ -19,6 +19,7 @@ public partial class SystemTrayIcon : UserControl, IDisposable
     private readonly Action _showWindowAction;
     private ICommand ProfileItemCommand { get; set; } = null!;
     private bool _savedReuseTabsState;
+    private MenuItem? _quickLauncherItem;
 
     public SystemTrayIcon(ProfileManager profileManager, HookManager hookManager, Action showWindowAction)
     {
@@ -35,6 +36,9 @@ public partial class SystemTrayIcon : UserControl, IDisposable
         _hookManager.OnShellInitialized += HookManager_OnShellInitialized;
         _hookManager.OnWindowHookToggled += HookManager_OnWindowHookToggled;
         _hookManager.OnReuseTabsToggled += HookManager_OnReuseTabsToggled;
+        RegistryManager.StaticPropertyChanged += RegistryManager_StaticPropertyChanged;
+        if (TrayIcon.ContextMenu != null)
+            TrayIcon.ContextMenu.Opened += ContextMenu_Opened;
 
         // Populate submenus for keyboard & mouse profiles
         UpdateMenuItems(autoCheckParent: false);
@@ -56,6 +60,19 @@ public partial class SystemTrayIcon : UserControl, IDisposable
         OpenSettings.Command = new RelayCommand(_ => _showWindowAction());
         CheckForUpdates.Command = new RelayCommand(_ => UpdateManager.CheckForUpdates());
         ExitApplication.Command = new RelayCommand(_ => Application.Current.Shutdown());
+    }
+
+    internal void AttachDesktopGroups(DesktopGroupManager manager)
+    {
+        var items = TrayIcon.ContextMenu.Items;
+        items.Insert(items.IndexOf(OpenSettings), Desktop.DesktopGroupTrayMenu.Create(manager));
+    }
+
+    internal void AttachQuickLauncher(Action toggle)
+    {
+        _quickLauncherItem = new MenuItem { Header = "快速搜索", Command = new RelayCommand(_ => toggle()) };
+        var items = TrayIcon.ContextMenu.Items;
+        items.Insert(items.IndexOf(OpenSettings), _quickLauncherItem);
     }
 
     private void HookManager_OnShellInitialized()
@@ -193,7 +210,27 @@ public partial class SystemTrayIcon : UserControl, IDisposable
 
     private void ToggleStartup()
     {
-        RegistryManager.ToggleStartup();
+        RegistryManager.SetStartup(AddToStartup.IsChecked);
+        AddToStartup.IsChecked = RegistryManager.IsStartupEnabled;
+    }
+
+    private void RegistryManager_StaticPropertyChanged(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(RegistryManager.IsStartupEnabled)) return;
+        Dispatcher.BeginInvoke(() => AddToStartup.IsChecked = RegistryManager.IsStartupEnabled);
+    }
+
+    private void ContextMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (_quickLauncherItem != null)
+        {
+            var binding = SettingsManager.IsKeyboardHookActive
+                ? _profileManager.GetKeyboardProfiles().FirstOrDefault(profile => profile is
+                    { Action: HotKeyAction.QuickLauncher, IsEnabled: true, HotKeys.Length: > 0 })
+                : null;
+            _quickLauncherItem.InputGestureText = binding?.HotKeys?.HotKeysToString() ?? string.Empty;
+        }
+
         AddToStartup.IsChecked = RegistryManager.IsStartupEnabled;
     }
 
@@ -244,6 +281,9 @@ public partial class SystemTrayIcon : UserControl, IDisposable
 
     public void Dispose()
     {
+        RegistryManager.StaticPropertyChanged -= RegistryManager_StaticPropertyChanged;
+        if (TrayIcon.ContextMenu != null)
+            TrayIcon.ContextMenu.Opened -= ContextMenu_Opened;
         TrayIcon.Dispose();
         GC.SuppressFinalize(this);
     }

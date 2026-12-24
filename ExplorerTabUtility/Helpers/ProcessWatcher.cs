@@ -1,7 +1,7 @@
 ﻿using System;
-using System.Linq;
 using System.Threading;
 using System.Diagnostics;
+using System.ComponentModel;
 using System.Collections.Concurrent;
 
 namespace ExplorerTabUtility.Helpers;
@@ -26,6 +26,7 @@ public enum SessionFilter
 public class ProcessWatcher : IDisposable
 {
     private readonly string _processName;
+    private readonly Func<string, Process[]> _getProcessesByName;
     private readonly TimeSpan _scanInterval;
     private readonly SessionFilter _sessionFilter;
     private readonly int _currentSessionId;
@@ -34,7 +35,9 @@ public class ProcessWatcher : IDisposable
     private readonly object _scanLock = new();
     private readonly SynchronizationContext? _syncContext;
     private bool _isMonitoring = true;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private long _retryScanAt;
+    private long _nextScanLogAt;
 
     public event EventHandler<ProcessEventArgs>? ProcessCreated;
     public event EventHandler<ProcessEventArgs>? ProcessTerminated;
@@ -46,15 +49,23 @@ public class ProcessWatcher : IDisposable
     /// <param name="scanIntervalMs">How often to scan for processes in milliseconds</param>
     /// <param name="sessionFilter">Whether to monitor all sessions or only the current session</param>
     public ProcessWatcher(string processName, int scanIntervalMs = 500, SessionFilter sessionFilter = SessionFilter.Current)
+        : this(processName, scanIntervalMs, sessionFilter, Process.GetProcessesByName)
+    {
+    }
+
+    internal ProcessWatcher(string processName, int scanIntervalMs, SessionFilter sessionFilter,
+        Func<string, Process[]> getProcessesByName)
     {
         _processName = processName ?? throw new ArgumentNullException(nameof(processName));
+        _getProcessesByName = getProcessesByName;
         _scanInterval = TimeSpan.FromMilliseconds(Math.Max(100, scanIntervalMs)); // Minimum 100ms
         _sessionFilter = sessionFilter;
-        _currentSessionId = Process.GetCurrentProcess().SessionId;
+        using var currentProcess = Process.GetCurrentProcess();
+        _currentSessionId = currentProcess.SessionId;
         _syncContext = SynchronizationContext.Current;
 
-        // Start scanning immediately, then at regular intervals
-        _scanTimer = new Timer(ScanForProcesses, null, TimeSpan.Zero, _scanInterval);
+        _scanTimer = new Timer(ScanForProcesses);
+        _scanTimer.Change(TimeSpan.Zero, _scanInterval);
     }
 
     /// <summary>
@@ -62,9 +73,12 @@ public class ProcessWatcher : IDisposable
     /// </summary>
     public void Pause()
     {
-        if (_disposed) return;
-        _isMonitoring = false;
-        _scanTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        lock (_scanLock)
+        {
+            if (_disposed) return;
+            _isMonitoring = false;
+            _scanTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
     }
 
     /// <summary>
@@ -72,80 +86,39 @@ public class ProcessWatcher : IDisposable
     /// </summary>
     public void Resume()
     {
-        if (_disposed) return;
-        _isMonitoring = true;
-        _scanTimer.Change(TimeSpan.Zero, _scanInterval);
+        lock (_scanLock)
+        {
+            if (_disposed) return;
+            _isMonitoring = true;
+            _scanTimer.Change(TimeSpan.Zero, _scanInterval);
+        }
     }
 
     private void ScanForProcesses(object? state)
     {
-        if (_disposed || !_isMonitoring) return;
-
-        // Use lock to prevent concurrent scans
         if (!Monitor.TryEnter(_scanLock)) return;
 
         try
         {
-            // Check for terminated processes
-            foreach (var pid in _trackedProcesses.Keys.ToList())
+            if (_disposed || !_isMonitoring || Stopwatch.GetTimestamp() < _retryScanAt) return;
+
+            Process[] processes;
+            try
             {
-                if (!_trackedProcesses.TryGetValue(pid, out var info)) continue;
-        
-                bool hasExited;
-                try
-                {
-                    hasExited = info.Process.HasExited;
-                }
-                catch (Exception)
-                {
-                    hasExited = true;
-                }
-        
-                if (hasExited && _trackedProcesses.TryRemove(pid, out _))
-                {
-                    // The Process no longer exists, but we didn't get the exit event
-                    SafeCleanupAndNotifyTermination(pid, info);
-                }
+                // A failed process snapshot gives no evidence that a tracked process exited.
+                processes = _getProcessesByName(_processName);
             }
-            
-            // Check all matching processes
-            foreach (var process in Process.GetProcessesByName(_processName))
+            catch (Exception ex) when (IsProcessQueryFailure(ex))
             {
-                try
-                {
-                    var processId = process.Id;
-
-                    // Skip if already tracking
-                    if (_trackedProcesses.ContainsKey(processId))
-                    {
-                        SafeDisposeProcess(process);
-                        continue;
-                    }
-
-                    // Skip if session doesn't match filter
-                    if (_sessionFilter == SessionFilter.Current && process.SessionId != _currentSessionId)
-                    {
-                        SafeDisposeProcess(process);
-                        continue;
-                    }
-
-                    // Found a new process to track
-                    var sessionId = process.SessionId;
-                    process.Exited += OnProcessExited;
-                    process.EnableRaisingEvents = true;
-
-                    if (!_trackedProcesses.TryAdd(processId, (process, sessionId))) continue;
-
-                    // Successfully added - raise ProcessCreated event
-                    var args = new ProcessEventArgs(processId, _processName, sessionId);
-                    RaiseEvent(ProcessCreated, args);
-                }
-                catch (Exception)
-                {
-                    // Individual process handling failed
-                    SafeDisposeProcess(process);
-                }
+                _retryScanAt = Stopwatch.GetTimestamp() + 2 * Stopwatch.Frequency;
+                FailureLog.WriteLimited(nameof(ScanForProcesses), ex, ref _nextScanLogAt);
+                return;
             }
+
+            _retryScanAt = 0;
+            CheckForExitedProcesses();
+            foreach (var process in processes)
+                TrackProcess(process);
         }
         finally
         {
@@ -153,25 +126,85 @@ public class ProcessWatcher : IDisposable
         }
     }
 
+    private static bool IsProcessQueryFailure(Exception exception) =>
+        exception is OutOfMemoryException or Win32Exception or InvalidOperationException;
+
+    private void CheckForExitedProcesses()
+    {
+        foreach (var entry in _trackedProcesses)
+        {
+            if (_disposed || !_isMonitoring) return;
+            var info = entry.Value;
+
+            bool hasExited;
+            try
+            {
+                hasExited = info.Process.HasExited;
+            }
+            catch (Exception ex) when (IsProcessQueryFailure(ex))
+            {
+                FailureLog.WriteLimited(nameof(CheckForExitedProcesses), ex, ref _nextScanLogAt);
+                continue;
+            }
+
+            if (hasExited && _trackedProcesses.TryRemove(entry.Key, out _))
+                SafeCleanupAndNotifyTermination(entry.Key, info);
+        }
+    }
+
+    private void TrackProcess(Process process)
+    {
+        var tracked = false;
+        try
+        {
+            if (_disposed || !_isMonitoring) return;
+            var processId = process.Id;
+            if (_trackedProcesses.ContainsKey(processId)) return;
+
+            var sessionId = process.SessionId;
+            if (_sessionFilter == SessionFilter.Current && sessionId != _currentSessionId) return;
+
+            process.Exited += OnProcessExited;
+            process.EnableRaisingEvents = true;
+            tracked = _trackedProcesses.TryAdd(processId, (process, sessionId));
+            if (tracked)
+                RaiseEvent(ProcessCreated, new ProcessEventArgs(processId, _processName, sessionId));
+        }
+        catch (Exception ex)
+        {
+            FailureLog.WriteLimited(nameof(TrackProcess), ex, ref _nextScanLogAt);
+        }
+        finally
+        {
+            if (!tracked)
+            {
+                process.Exited -= OnProcessExited;
+                SafeDisposeProcess(process);
+            }
+        }
+    }
+
     private void OnProcessExited(object? sender, EventArgs e)
     {
-        if (_disposed || !_isMonitoring) return;
         if (sender is not Process process) return;
+        // If the scan holds the lock, its next successful pass can observe the exit.
+        if (!Monitor.TryEnter(_scanLock)) return;
 
         try
         {
+            if (_disposed || !_isMonitoring) return;
             var processId = process.Id;
-
-            // Remove from tracking dictionary
-            if (_trackedProcesses.TryRemove(processId, out var info))
-            {
-                // Cleanup and notify
+            if (_trackedProcesses.TryGetValue(processId, out var info) &&
+                ReferenceEquals(info.Process, process) && _trackedProcesses.TryRemove(processId, out _))
                 SafeCleanupAndNotifyTermination(processId, info);
-            }
         }
-        catch (Exception)
+        catch (Exception ex) when (IsProcessQueryFailure(ex))
         {
-            // Process object might be in an inconsistent state after exit
+            FailureLog.WriteLimited(nameof(OnProcessExited), ex, ref _nextScanLogAt);
+        }
+        finally
+        {
+            Monitor.Exit(_scanLock);
         }
     }
 
@@ -206,7 +239,10 @@ public class ProcessWatcher : IDisposable
         // Raise event in the original synchronization context if available
         if (_syncContext != null)
         {
-            _syncContext.Post(_ => eventHandler(this, args), null);
+            _syncContext.Post(_ =>
+            {
+                if (!_disposed) eventHandler(this, args);
+            }, null);
         }
         else
         {
@@ -231,37 +267,20 @@ public class ProcessWatcher : IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-
-        _disposed = true;
-        _isMonitoring = false;
-
-        // Stop timer
-        try
+        lock (_scanLock)
         {
-            _scanTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            if (_disposed) return;
+            _disposed = true;
+            _isMonitoring = false;
             _scanTimer.Dispose();
-        }
-        catch
-        {
-            // ignored
-        }
 
-        // Clean up tracked processes
-        foreach (var kvp in _trackedProcesses)
-        {
-            try
+            foreach (var info in _trackedProcesses.Values)
             {
-                kvp.Value.Process.Exited -= OnProcessExited;
-            }
-            catch
-            {
-                // ignored
+                info.Process.Exited -= OnProcessExited;
+                SafeDisposeProcess(info.Process);
             }
 
-            SafeDisposeProcess(kvp.Value.Process);
+            _trackedProcesses.Clear();
         }
-
-        _trackedProcesses.Clear();
     }
 }

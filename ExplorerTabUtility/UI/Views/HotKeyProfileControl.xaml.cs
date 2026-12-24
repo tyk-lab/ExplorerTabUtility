@@ -305,6 +305,7 @@ public partial class HotKeyProfileControl : UserControl
             [
                 HotKeyAction.Open,
                 HotKeyAction.TabSearch,
+                HotKeyAction.QuickLauncher,
                 HotKeyAction.ToggleWinHook,
                 HotKeyAction.ToggleReuseTabs,
                 HotKeyAction.ToggleVisibility,

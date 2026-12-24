@@ -208,6 +208,9 @@
                                     <GroupBox Header="Application Settings"
                                               Style="{StaticResource CustomGroupBoxStyle}">
                                         <StackPanel Margin="8">
+                                            <CheckBox x:Name="CbStartWithWindows" Content="Start with Windows"
+                                                      Style="{StaticResource CustomCheckBoxStyle}"
+                                                      ToolTip="Automatically start Explorer Tab Utility when Windows starts" />
                                             <CheckBox x:Name="CbAutoUpdate" Content="Auto update"
                                                       Style="{StaticResource CustomCheckBoxStyle}"
                                                       ToolTip="Automatically check for updates on startup" />

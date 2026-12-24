@@ -30,6 +30,15 @@ public static class WinApi
     public const int WS_EX_LAYERED = 0x80000; // Layered window.
     public const int LWA_ALPHA = 0x2; // Determine the opacity of a layered window
 
+    // DWM window attributes (dwmapi DwmSetWindowAttribute).
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+    public const int WCA_ACCENT_POLICY = 0x13;
+
+    public const uint TME_LEAVE = 0x0002; // TrackMouseEvent：鼠标离开窗口时发 WM_MOUSELEAVE
+
     public const uint SIGDN_URL = 0x80068000;
 
     [DllImport("user32.dll")]
@@ -38,7 +47,7 @@ public static class WinApi
     [DllImport("user32.dll")]
     public static extern bool UnhookWinEvent(nint hWinEventHook);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern nint GetParent(nint hWnd);
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -116,6 +125,142 @@ public static class WinApi
 
     [DllImport("oleacc.dll")]
     public static extern nint AccessibleObjectFromPoint(Point pt, [Out, MarshalAs(UnmanagedType.Interface)] out IAccessible accObj, [Out] out object ChildID);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern nint SetParent(nint window, nint parent);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern nint SendMessageTimeout(nint window, uint message, nint wParam,
+        nint lParam, uint flags, uint timeout, out nint result);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetTopWindow(nint parent);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetWindow(nint window, uint command);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetShellWindow();
+
+    [DllImport("user32.dll")]
+    internal static extern bool IsWindow(nint window);
+
+    [DllImport("user32.dll")]
+    internal static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    internal static extern bool ScreenToClient(nint window, ref Point point);
+
+    [DllImport("user32.dll")]
+    internal static extern bool GetCursorPos(out Point point);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetWindowDpiAwarenessContext(nint window);
+
+    [DllImport("user32.dll")]
+    internal static extern nint SetThreadDpiAwarenessContext(nint context);
+
+    [DllImport("user32.dll")]
+    internal static extern bool AreDpiAwarenessContextsEqual(nint left, nint right);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetDpiForWindow(nint window);
+
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromPoint(Point point, uint flags);
+
+    internal delegate bool MonitorCallback(nint monitor, nint dc, nint rectangle, nint data);
+
+    [DllImport("user32.dll")]
+    internal static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint data);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    internal static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    [DllImport("shcore.dll")]
+    internal static extern int GetDpiForMonitor(nint monitor, int dpiType, out uint x, out uint y);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct MonitorInfo
+    {
+        public int Size;
+        public RECT Bounds;
+        public RECT WorkArea;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string Device;
+    }
+
+    [DllImport("user32.dll")]
+    internal static extern bool DestroyIcon(nint icon);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmExtendFrameIntoClientArea(nint window, ref DwmMargins margins);
+
+    [DllImport("user32.dll")]
+    internal static extern int SetWindowCompositionAttribute(nint window, ref WindowCompositionAttributeData data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DwmMargins
+    {
+        public int Left, Right, Top, Bottom;
+    }
+
+    internal enum WindowCompositionAttribute
+    {
+        AccentPolicy = WCA_ACCENT_POLICY
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WindowCompositionAttributeData
+    {
+        public WindowCompositionAttribute Attribute;
+        public nint Data;
+        public int DataSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AccentPolicy
+    {
+        public int AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "TrackMouseEvent")]
+    internal static extern bool TryTrackMouseEvent(ref MouseTrackEvent lpEventTrack);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MouseTrackEvent
+    {
+        public int Size;
+        public uint Flags;
+        public nint Handle;
+        public uint HoverTime;
+    }
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    internal static extern int StrCmpLogicalW(string psz1, string psz2);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    internal static extern nint SHGetFileInfo(string path, uint attributes, out ShellFileInfo info,
+        uint infoSize, uint flags);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct ShellFileInfo
+    {
+        public nint Icon;
+        public int IconIndex;
+        public uint Attributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string DisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string TypeName;
+    }
 
     public static IEnumerable<nint> FindAllWindowsEx(string className, nint parent = 0, string? windowTitle = null)
     {

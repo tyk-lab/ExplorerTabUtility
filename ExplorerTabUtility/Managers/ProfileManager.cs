@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows.Controls;
 using System.Collections.Generic;
 using ExplorerTabUtility.Models;
+using ExplorerTabUtility.Managers.QuickLauncher;
 using ExplorerTabUtility.UI.Views;
 
 namespace ExplorerTabUtility.Managers;
@@ -34,6 +35,12 @@ public class ProfileManager
         {
             var profiles = JsonSerializer.Deserialize<List<HotKeyProfile>>(SettingsManager.HotKeyProfiles);
             if (profiles == null) return;
+
+            if (!SettingsManager.LauncherHotKeyAdded)
+            {
+                var merged = LauncherHotKeyDefaults.Merge(SettingsManager.HotKeyProfiles, profiles);
+                SettingsManager.SaveLauncherHotKeyUpgrade(merged);
+            }
 
             _savedProfiles.Clear();
             _savedProfiles.AddRange(profiles);

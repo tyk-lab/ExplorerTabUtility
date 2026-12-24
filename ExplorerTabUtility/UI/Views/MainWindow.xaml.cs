@@ -9,6 +9,7 @@ using ExplorerTabUtility.Managers;
 using ExplorerTabUtility.Helpers;
 using ExplorerTabUtility.Models;
 using ExplorerTabUtility.UI.Views.Controls;
+using ExplorerTabUtility.UI.Views.QuickLauncher;
 
 namespace ExplorerTabUtility.UI.Views;
 
@@ -18,6 +19,8 @@ public partial class MainWindow : Window
     private readonly HookManager _hookManager;
     private readonly ProfileManager _profileManager;
     private readonly SystemTrayIcon _notifyIconManager;
+    private readonly DesktopGroupManager _desktopGroups;
+    private readonly QuickLauncherController _quickLauncher;
     private nint _handle;
 
     public MainWindow()
@@ -33,8 +36,14 @@ public partial class MainWindow : Window
         _notifyIconManager = new SystemTrayIcon(_profileManager, _hookManager, ShowWindow);
 
         SetupEventHandlers();
+        _desktopGroups = new DesktopGroupManager(_hookManager.WindowHook, Dispatcher);
+        _notifyIconManager.AttachDesktopGroups(_desktopGroups);
+        _quickLauncher = new QuickLauncherController(_desktopGroups, Dispatcher);
+        _hookManager.OnQuickLauncherToggled += _quickLauncher.Toggle;
+        _notifyIconManager.AttachQuickLauncher(_quickLauncher.Toggle);
         StartHooks();
 
+        CbStartWithWindows.IsChecked = RegistryManager.IsStartupEnabled;
         CbAutoUpdate.IsChecked = SettingsManager.AutoUpdate;
         CbThemeIssue.IsChecked = SettingsManager.HaveThemeIssue;
         CbHideTrayIcon.IsChecked = SettingsManager.IsTrayIconHidden;
@@ -54,15 +63,20 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void RunDesktopCommand(DesktopCommand command) => _desktopGroups.Execute(command);
+
     private void SetupEventHandlers()
     {
         Application.Current.Exit += OnApplicationExit;
         _hookManager.OnVisibilityToggled += ToggleWindowVisibility;
+        RegistryManager.StaticPropertyChanged += RegistryManager_StaticPropertyChanged;
 
         BtnNewProfile.Click += BtnNewProfile_Click;
         BtnImport.Click += BtnImport_Click;
         BtnExport.Click += BtnExport_Click;
         BtnSave.Click += BtnSave_Click;
+        CbStartWithWindows.Checked += CbStartWithWindows_CheckedChanged;
+        CbStartWithWindows.Unchecked += CbStartWithWindows_CheckedChanged;
         CbAutoSaveProfiles.Checked += CbAutoSaveProfiles_CheckedChanged;
         CbAutoSaveProfiles.Unchecked += CbAutoSaveProfiles_CheckedChanged;
         CbSaveClosedHistory.Checked += CbSaveClosedHistory_CheckedChanged;
@@ -106,7 +120,11 @@ public partial class MainWindow : Window
 
     private void ShowWindow()
     {
-        Dispatcher.Invoke(Show);
+        Dispatcher.Invoke(() =>
+        {
+            CbStartWithWindows.IsChecked = RegistryManager.IsStartupEnabled;
+            Show();
+        });
         WinApi.RestoreWindowToForeground(_handle);
     }
 
@@ -158,6 +176,20 @@ public partial class MainWindow : Window
         _profileManager.SaveProfiles();
         _notifyIconManager.UpdateMenuItems();
         UpdateTrayIconVisibility(false);
+    }
+
+    private void CbStartWithWindows_CheckedChanged(object? _, RoutedEventArgs __)
+    {
+        var enabled = CbStartWithWindows.IsChecked == true;
+        if (enabled != RegistryManager.IsStartupEnabled)
+            RegistryManager.SetStartup(enabled);
+        CbStartWithWindows.IsChecked = RegistryManager.IsStartupEnabled;
+    }
+
+    private void RegistryManager_StaticPropertyChanged(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(RegistryManager.IsStartupEnabled)) return;
+        Dispatcher.BeginInvoke(() => CbStartWithWindows.IsChecked = RegistryManager.IsStartupEnabled);
     }
 
     private void CbAutoSaveProfiles_CheckedChanged(object? _, RoutedEventArgs __)
@@ -241,6 +273,10 @@ public partial class MainWindow : Window
 
     private void OnApplicationExit(object _, ExitEventArgs __)
     {
+        RegistryManager.StaticPropertyChanged -= RegistryManager_StaticPropertyChanged;
+        _hookManager.OnQuickLauncherToggled -= _quickLauncher.Toggle;
+        _quickLauncher.Dispose();
+        _desktopGroups.Dispose();
         _notifyIconManager.Dispose();
         _hookManager.Dispose();
     }

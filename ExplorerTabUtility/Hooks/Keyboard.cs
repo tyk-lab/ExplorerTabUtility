@@ -11,6 +11,8 @@ public sealed class Keyboard : IHook
 {
     private readonly LowLevelKeyboardHook _lowLevelKeyboardHook;
     private readonly IReadOnlyCollection<HotKeyProfile> _hotkeyProfiles;
+    private Key? _launcherTrigger;
+    private bool _swallowLauncherKey;
     public bool IsHookActive => _lowLevelKeyboardHook.IsStarted;
     public event Action<HotKeyEventArgs>? OnHotKeyProfileTriggered;
 
@@ -19,15 +21,37 @@ public sealed class Keyboard : IHook
         _hotkeyProfiles = hotkeyProfiles;
         _lowLevelKeyboardHook = new LowLevelKeyboardHook { Handling = true };
         _lowLevelKeyboardHook.Down += LowLevelKeyboardHook_Down;
+        _lowLevelKeyboardHook.Up += LowLevelKeyboardHook_Up;
     }
 
     public void StartHook() => _lowLevelKeyboardHook.Start();
-    public void StopHook() => _lowLevelKeyboardHook.Stop();
+    public void StopHook()
+    {
+        _lowLevelKeyboardHook.Stop();
+        _launcherTrigger = null;
+        _swallowLauncherKey = false;
+    }
+
+    private void LowLevelKeyboardHook_Up(object? sender, KeyboardEventArgs e)
+    {
+        if (_launcherTrigger != e.CurrentKey)
+            return;
+
+        e.IsHandled = _swallowLauncherKey;
+        _launcherTrigger = null;
+        _swallowLauncherKey = false;
+    }
 
     private void LowLevelKeyboardHook_Down(object? sender, KeyboardEventArgs e)
     {
         var handler = OnHotKeyProfileTriggered;
         if (handler == null) return;
+
+        if (_launcherTrigger == e.CurrentKey && _swallowLauncherKey)
+        {
+            e.IsHandled = true;
+            return;
+        }
 
         bool? isFileExplorerForeground = null;
         nint handle = 0;
@@ -53,6 +77,21 @@ public sealed class Keyboard : IHook
                 }
             }
 
+            if (profile.Action == HotKeyAction.QuickLauncher)
+            {
+                // Space down opens the Win32 system menu when Alt is held.
+                // Keep swallowing repeats through the key-up even if Alt was released first.
+                var altSpace = e.Keys.IsAlt && e.Keys.Are(Key.Alt, Key.Space);
+                if (_launcherTrigger == e.CurrentKey)
+                {
+                    e.IsHandled = _swallowLauncherKey;
+                    continue;
+                }
+
+                _launcherTrigger = e.CurrentKey;
+                _swallowLauncherKey = profile.IsHandled || altSpace;
+            }
+
             // Set handled value.
             e.IsHandled = profile.IsHandled;
             
@@ -68,6 +107,9 @@ public sealed class Keyboard : IHook
             }, new State(handler, profile, handle));
 #endif
         }
+
+        if (_launcherTrigger == e.CurrentKey && _swallowLauncherKey)
+            e.IsHandled = true;
     }
 
     public void Dispose()

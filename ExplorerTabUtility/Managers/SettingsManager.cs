@@ -46,6 +46,15 @@ public static class SettingsManager
         StaticPropertyChanged?.Invoke(null, new PropertyChangedEventArgs(propertyName));
     }
 
+    internal static bool LauncherHotKeyAdded => Settings.LauncherHotKeyAdded;
+
+    internal static void SaveLauncherHotKeyUpgrade(string profiles)
+    {
+        Settings.HotKeyProfiles = profiles;
+        Settings.LauncherHotKeyAdded = true;
+        SaveSettings();
+    }
+
     public static bool IsMouseHookActive
     {
         get => Settings.MouseHook;
@@ -191,6 +200,47 @@ public static class SettingsManager
     }
 
 
+    public static bool DesktopContextMenuEnabled
+    {
+        get => Settings.DesktopContextMenuEnabled;
+        set
+        {
+            Settings.DesktopContextMenuEnabled = value;
+            SaveSettings();
+        }
+    }
+
+    public static bool DesktopGroupsEnabled
+    {
+        get => Settings.DesktopGroupsEnabled;
+        set
+        {
+            Settings.DesktopGroupsEnabled = value;
+            SaveSettings();
+            NotifyStaticPropertyChanged();
+        }
+    }
+
+    public static bool HideNativeDesktopIcons
+    {
+        get => Settings.HideNativeDesktopIcons;
+        set
+        {
+            Settings.HideNativeDesktopIcons = value;
+            SaveSettings();
+            NotifyStaticPropertyChanged();
+        }
+    }
+
+    internal static void SyncStartupSetting(bool enabled)
+    {
+        if (Settings.StartWithWindows == enabled)
+            return;
+
+        Settings.StartWithWindows = enabled;
+        SaveSettings();
+    }
+
     public static void SaveSettings()
     {
         try
@@ -207,6 +257,10 @@ public static class SettingsManager
 
 internal class AppSettings
 {
+    public bool? StartWithWindows { get; set; }
+    public bool DesktopGroupsEnabled { get; set; } = true;
+    public bool DesktopContextMenuEnabled { get; set; } = true;
+    public bool HideNativeDesktopIcons { get; set; }
     public bool MouseHook { get; set; }
     public bool KeyboardHook { get; set; } = true;
     public bool WindowHook { get; set; } = true;
@@ -218,6 +272,7 @@ internal class AppSettings
     public bool HaveThemeIssue { get; set; }
     public bool AutoUpdate { get; set; }
     public string HotKeyProfiles { get; set; } = Constants.DefaultHotKeyProfiles;
+    public bool LauncherHotKeyAdded { get; set; }
     public bool SaveClosedWindows { get; set; }
     public bool RestorePreviousWindows { get; set; }
     public WindowRecord[]? ClosedWindows { get; set; }

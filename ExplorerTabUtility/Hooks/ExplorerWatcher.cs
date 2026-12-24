@@ -37,6 +37,10 @@ public class ExplorerWatcher : IHook
     private readonly ProcessWatcher _processWatcher;
     private int _mainExplorerProcessId;
     private Timer? _explorerCheckTimer;
+    private long _nextExplorerCheckLogAt;
+    private long _nextWindowShownLogAt;
+    private int _shellObjectsNeedDisposal;
+    private volatile bool _disposed;
 
     private nint _eventObjectShowHookId;
     private WinEventDelegate? _eventObjectShowHookCallback;
@@ -46,6 +50,7 @@ public class ExplorerWatcher : IHook
     private bool _reuseTabs = true;
     private bool _isForcingTabs;
     public bool IsHookActive => _isForcingTabs;
+    public bool IsInitialized => Volatile.Read(ref _mainExplorerProcessId) != 0 && _eventObjectShowHookId != 0 && _eventObjectShowHookCallback != null;
     public event Action? OnShellInitialized;
 
     public ExplorerWatcher()
@@ -325,14 +330,20 @@ public class ExplorerWatcher : IHook
     private void OnWindowShown(nint hWinEventHook, uint eventType, nint hWnd, int idObject, int idChild, uint dwEventThread, uint dWmsEventTime)
     {
         if (!_isForcingTabs || idObject != 0 || idChild != 0) return;
-        
-        // Check if the hWnd was processed by OnShellWindowRegistered
-        if (_processedHWnds.TryRemove(hWnd, out _)) return;
-        
-        if (!WinApi.IsWindowHasClassName(hWnd, "CabinetWClass")) return;
 
-        if (_windowEntryDict.Count < 2 || !HasOtherExplorerWindow(hWnd) || Helper.IsCtrlShiftDown()) return;
-        Helper.HideWindow(hWnd, SettingsManager.HaveThemeIssue);
+        try
+        {
+            // Check if the hWnd was processed by OnShellWindowRegistered.
+            if (_processedHWnds.TryRemove(hWnd, out _)) return;
+            if (!WinApi.IsWindowHasClassName(hWnd, "CabinetWClass")) return;
+            if (_windowEntryDict.Count < 2 || !HasOtherExplorerWindow(hWnd) || Helper.IsCtrlShiftDown()) return;
+
+            Helper.HideWindow(hWnd, SettingsManager.HaveThemeIssue);
+        }
+        catch (Exception ex)
+        {
+            FailureLog.WriteLimited(nameof(OnWindowShown), ex, ref _nextWindowShownLogAt);
+        }
     }
     private static bool HasOtherExplorerWindow(nint hWnd)
     {
@@ -871,22 +882,41 @@ public class ExplorerWatcher : IHook
         return Task.Factory.StartNew(action, ct, tco, _staTaskScheduler);
     }
     
-    private void StartExplorerProcessCheck() => _explorerCheckTimer = new Timer(CheckForMainExplorer, null, 0, 1000);
-    private void CheckForMainExplorer(object? state)
+    private void StartExplorerProcessCheck()
     {
-        var process = Helper.GetMainExplorerProcess();
-        if (process == null) return;
-        
-        _explorerCheckTimer?.Dispose();
-        _explorerCheckTimer = null;
-        
         lock (_processLock)
         {
-            if (_mainExplorerProcessId != 0) return;
-            
+            _explorerCheckTimer = new Timer(CheckForMainExplorer);
+            _explorerCheckTimer.Change(0, 1000);
+        }
+    }
+
+    private void CheckForMainExplorer(object? state)
+    {
+        if (!Monitor.TryEnter(_processLock)) return;
+
+        try
+        {
+            if (_disposed || _mainExplorerProcessId != 0 || _explorerCheckTimer == null) return;
+
+            using var process = Helper.GetMainExplorerProcess();
+            if (process == null) return;
+
             _mainExplorerProcessId = process.Id;
+            // Initialization installs COM subscriptions and the WinEvent hook in steps.
+            // Keep it once per Explorer process so a partial initialization is not repeated by the timer.
+            Interlocked.Exchange(ref _explorerCheckTimer, null)?.Dispose();
+            if (_disposed) return;
             InitializeShellObjects();
             OnShellInitialized?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            FailureLog.WriteLimited(nameof(CheckForMainExplorer), ex, ref _nextExplorerCheckLogAt);
+        }
+        finally
+        {
+            Monitor.Exit(_processLock);
         }
     }
     private void OnExplorerProcessTerminated(object? s, ProcessEventArgs e)
@@ -894,6 +924,7 @@ public class ExplorerWatcher : IHook
         // Main explorer.exe process (_shellWindows must be restarted)
         lock (_processLock)
         {
+            if (_disposed) return;
             if (e.ProcessId == _mainExplorerProcessId)
             {
                 _mainExplorerProcessId = 0;
@@ -938,6 +969,7 @@ public class ExplorerWatcher : IHook
 
     private void InitializeShellObjects()
     {
+        Volatile.Write(ref _shellObjectsNeedDisposal, 1);
         _shellPathComparer = new ShellPathComparer();
         _staTaskScheduler = new StaTaskScheduler();
         _shellWindows = new ShellWindows();
@@ -982,6 +1014,10 @@ public class ExplorerWatcher : IHook
     }
     private void DisposeShellObjects()
     {
+        // Explorer exit and application exit can both reach the same Shell session.
+        if (Interlocked.Exchange(ref _shellObjectsNeedDisposal, 0) == 0)
+            return;
+
         PersistWindows();
 
         // Unhook global event
@@ -1010,10 +1046,13 @@ public class ExplorerWatcher : IHook
         _windowEntryDict.Clear();
 
         // Release the ShellWindows COM object
-        Marshal.ReleaseComObject(_shellWindows);
-
-        _shellPathComparer.Dispose();
-        _staTaskScheduler.Dispose();
+        if (_shellWindows != null)
+            Marshal.ReleaseComObject(_shellWindows);
+        _shellWindows = null!;
+        _shellPathComparer?.Dispose();
+        _shellPathComparer = null!;
+        _staTaskScheduler?.Dispose();
+        _staTaskScheduler = null!;
     }
 
     private void PersistWindows()
@@ -1046,9 +1085,12 @@ public class ExplorerWatcher : IHook
 
     public void Dispose()
     {
+        _disposed = true;
+        Interlocked.Exchange(ref _explorerCheckTimer, null)?.Dispose();
+        _processWatcher.ProcessTerminated -= OnExplorerProcessTerminated;
+        _processWatcher.Dispose();
         DisposeShellObjects();
         _instanceRunning = false;
-        _processWatcher.Dispose();
         GC.SuppressFinalize(this);
     }
 }

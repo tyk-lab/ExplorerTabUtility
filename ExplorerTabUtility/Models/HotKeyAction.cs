@@ -38,5 +38,7 @@ public enum HotKeyAction
     [Description("Snap the current window to the top.")]
     SnapUp,
     [Description("Snap the current window to the bottom.")]
-    SnapDown
+    SnapDown,
+    [Description("Find and launch apps, desktop items and desktop group items.")]
+    QuickLauncher
 }

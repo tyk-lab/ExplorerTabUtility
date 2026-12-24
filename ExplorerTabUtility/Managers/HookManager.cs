@@ -17,7 +17,9 @@ public sealed class HookManager
     private readonly Keyboard _keyboardHook;
     private readonly ExplorerWatcher _windowHook;
     private readonly SynchronizationContext _syncContext;
+    private long _nextHotKeyFailureLogAt;
     public event Action? OnVisibilityToggled;
+    internal event Action? OnQuickLauncherToggled;
     public event Action? OnWindowHookToggled;
     public event Action? OnReuseTabsToggled;
     public event Action? OnShellInitialized;
@@ -42,11 +44,25 @@ public sealed class HookManager
     public void StopMouseHook() => ChangeHookStatus(_mouseHook, false);
     public void StartKeyboardHook() => ChangeHookStatus(_keyboardHook, true);
     public void StopKeyboardHook() => ChangeHookStatus(_keyboardHook, false);
+    public ExplorerWatcher WindowHook => _windowHook;
+
     public void StartWindowHook() => ChangeHookStatus(_windowHook, true);
     public void StopWindowHook() => ChangeHookStatus(_windowHook, false);
     public void SetReuseTabs(bool value) => _windowHook.SetReuseTabs(value);
 
     private async void OnHotKeyProfileTriggered(HotKeyEventArgs e)
+    {
+        try
+        {
+            await ExecuteHotKeyAsync(e);
+        }
+        catch (Exception ex)
+        {
+            FailureLog.WriteLimited(nameof(OnHotKeyProfileTriggered), ex, ref _nextHotKeyFailureLogAt);
+        }
+    }
+
+    private async Task ExecuteHotKeyAsync(HotKeyEventArgs e)
     {
         switch (e.Profile.Action)
         {
@@ -83,19 +99,23 @@ public sealed class HookManager
                 break;
 
             case HotKeyAction.ToggleReuseTabs:
-                _syncContext.Post(_ => OnReuseTabsToggled?.Invoke(), null);
+                PostHotKeyAction(() => OnReuseTabsToggled?.Invoke());
                 break;
 
             case HotKeyAction.ToggleWinHook:
-                _syncContext.Post(_ => OnWindowHookToggled?.Invoke(), null);
+                PostHotKeyAction(() => OnWindowHookToggled?.Invoke());
                 break;
 
             case HotKeyAction.ToggleVisibility:
-                _syncContext.Post(_ => OnVisibilityToggled?.Invoke(), null);
+                PostHotKeyAction(() => OnVisibilityToggled?.Invoke());
+                break;
+
+            case HotKeyAction.QuickLauncher:
+                PostHotKeyAction(() => OnQuickLauncherToggled?.Invoke());
                 break;
 
             case HotKeyAction.TabSearch:
-                _syncContext.Post(_ => new TabSearchPopup(_windowHook).Show(), null);
+                PostHotKeyAction(() => new TabSearchPopup(_windowHook).Show());
                 break;
 
             case HotKeyAction.SnapRight:
@@ -112,6 +132,22 @@ public sealed class HookManager
                     @"Invalid profile action");
         }
     }
+
+    private void PostHotKeyAction(Action action)
+    {
+        _syncContext.Post(_ =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                FailureLog.WriteLimited(nameof(PostHotKeyAction), ex, ref _nextHotKeyFailureLogAt);
+            }
+        }, null);
+    }
+
     private void KeybindingStarted()
     {
         StopMouseHook();

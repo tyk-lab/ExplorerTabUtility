@@ -479,8 +479,26 @@ public static class Helper
 
     public static string GetExecutablePath()
     {
-        var processName = Process.GetCurrentProcess().MainModule?.FileName;
-        return processName is { Length: > 0 } ? processName : $"{AppDomain.CurrentDomain.FriendlyName}.exe";
+        // MainModule can throw (e.g. access denied); fall through to the other sources instead of
+        // failing type initialization in RegistryManager and breaking startup registration.
+        try
+        {
+            var processName = Process.GetCurrentProcess().MainModule?.FileName;
+            if (processName is { Length: > 0 }) return processName;
+        }
+        catch (Win32Exception) { }
+        catch (InvalidOperationException) { }
+
+#if NET
+        // Environment.ProcessPath is not available on .NET Framework 4.8.1.
+        if (Environment.ProcessPath is { Length: > 0 } processPath) return processPath;
+#endif
+        var location = Assembly.GetEntryAssembly()?.Location;
+        if (location is { Length: > 0 }) return location;
+
+        // Last resort: never return a bare file name, it would be resolved against the working
+        // directory when launched from the Run key and fail to start the app.
+        return System.IO.Path.Combine(AppContext.BaseDirectory, Constants.AppName + ".exe");
     }
 
     public static async Task<List<SupporterInfo>> GetSupporters()
