@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 namespace ExplorerTabUtility.Managers;
 
-internal sealed class DesktopGroupManager : IDisposable
+internal sealed partial class DesktopGroupManager : IDisposable
 {
     private static readonly TimeSpan StartupRetryInterval = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan ShellWatchInterval = TimeSpan.FromSeconds(2);
@@ -25,6 +25,7 @@ internal sealed class DesktopGroupManager : IDisposable
     private readonly DesktopGroupStore _store = new();
     private readonly DesktopStowage _stowage = new();
     private readonly IconCache _icons = new();
+    private readonly DesktopGroupShell _groupShell = new();
     private readonly Dictionary<Guid, DesktopGroupWindow> _windows = new();
     private readonly DispatcherTimer _writeTimer;
     private readonly DispatcherTimer _shellTimer;
@@ -69,7 +70,6 @@ internal sealed class DesktopGroupManager : IDisposable
     }
 
     public string? Status => _configStatus ?? _desktopStatus;
-    public (DesktopGroupModel Group, GroupItem Item)? ActiveDrag { get; set; }
     public bool Enabled => SettingsManager.DesktopGroupsEnabled;
     public bool NativeIconsHidden => (GetDesktopSurface(prepare: false)?.IconsHidden)
         ?? SettingsManager.HideNativeDesktopIcons;
@@ -195,7 +195,11 @@ internal sealed class DesktopGroupManager : IDisposable
         SaveNow();
     }
 
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Post(RefreshPlacement);
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) => Post(() =>
+    {
+        foreach (var window in _windows.Values)
+            window.DisplaySettingsChanged();
+    });
 
     private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e) => Post(() =>
     {
@@ -272,7 +276,7 @@ internal sealed class DesktopGroupManager : IDisposable
             DesktopGroupViewModel? viewModel = null;
             try
             {
-                viewModel = new DesktopGroupViewModel(group, _icons, _dispatcher);
+                viewModel = new DesktopGroupViewModel(group, _groupShell, _dispatcher);
                 window = new DesktopGroupWindow(this, viewModel);
                 window.Attach(surface);
                 if (window.IsVisibleOnDesktop)
@@ -398,7 +402,7 @@ internal sealed class DesktopGroupManager : IDisposable
 
         _windows.Remove(group.GroupId);
         DesktopGroupWindow? window = null;
-        var viewModel = new DesktopGroupViewModel(group, _icons, _dispatcher);
+        var viewModel = new DesktopGroupViewModel(group, _groupShell, _dispatcher);
         try
         {
             window = new DesktopGroupWindow(this, viewModel);
@@ -429,13 +433,12 @@ internal sealed class DesktopGroupManager : IDisposable
                 var item = existing ?? new GroupItem { TargetPath = path };
                 if (group.GroupType == GroupType.CustomGroup && _stowage.IsDesktopItem(path))
                 {
-                    _stowage.Stow(group, item, index, () => PersistItems(group));
+                    _stowage.Stow(group, item, index, QueueSave);
                 }
                 else if (existing == null)
                 {
                     group.Items.Insert(index, item);
-                    try { PersistItems(group); }
-                    catch { group.Items.Remove(item); throw; }
+                    QueueSave();
                 }
 
                 if (existing == null)
@@ -464,27 +467,12 @@ internal sealed class DesktopGroupManager : IDisposable
                 string.Equals(other.TargetPath, item.TargetPath, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("目标分组已有同一路径的引用。");
 
-        var index = source.Items.IndexOf(item);
-        source.Items.RemoveAt(index);
+        source.Items.Remove(item);
         target.Items.Insert(InsertionIndex(target.Items, anchor, after), item);
-        try
-        {
-            SetSortOrder(source);
-            SetSortOrder(target);
-            PersistConfiguration();
-        }
-        catch
-        {
-            target.Items.Remove(item);
-            source.Items.Insert(index, item);
-            throw;
-        }
-        finally
-        {
-            UpdateOrder(source);
-            if (!ReferenceEquals(source, target))
-                UpdateOrder(target);
-        }
+        QueueSave();
+        UpdateOrder(source);
+        if (!ReferenceEquals(source, target))
+            UpdateOrder(target);
     }
 
     private static int InsertionIndex(List<GroupItem> items, GroupItem? anchor, bool after)
@@ -686,6 +674,7 @@ internal sealed class DesktopGroupManager : IDisposable
         if (_disposed)
             return;
 
+        FinishPendingItemDrags();
         _disposed = true;
         SettingsManager.StaticPropertyChanged -= OnSettingChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -695,5 +684,6 @@ internal sealed class DesktopGroupManager : IDisposable
         CloseWindows();
         Flush();
         _icons.Clear();
+        _groupShell.Dispose();
     }
 }

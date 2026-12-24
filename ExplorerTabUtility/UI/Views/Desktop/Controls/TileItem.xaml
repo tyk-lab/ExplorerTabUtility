@@ -10,12 +10,12 @@
                     <ColumnDefinition Width="24" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Image Source="{Binding Icon, Mode=OneTime}" Width="22" Height="22"
+                <Image Source="{Binding Icon}" Width="22" Height="22"
                        RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"
                        HorizontalAlignment="Left" IsHitTestVisible="False" />
                 <TextBlock Grid.Column="1" x:Name="TileName" Text="{Binding Name}" Margin="8,0,6,0"
                            VerticalAlignment="Center" HorizontalAlignment="Left"
-                           Effect="{DynamicResource DesktopGroupTextHalo}"
+                           Background="Transparent" Foreground="{DynamicResource DesktopGroupText}"
                            TextTrimming="CharacterEllipsis" />
             </Grid>
         </Border>
@@ -39,12 +39,12 @@
                     <RowDefinition Height="50" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Image Source="{Binding LargeIcon, Mode=OneTime}" Width="48" Height="48"
+                <Image Source="{Binding LargeIcon}" Width="48" Height="48"
                        RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"
                        HorizontalAlignment="Center" IsHitTestVisible="False" />
                 <TextBlock x:Name="TileName" Grid.Row="1" Text="{Binding Name}" TextAlignment="Center"
                            HorizontalAlignment="Center" VerticalAlignment="Top" Padding="2,0"
-                           Effect="{DynamicResource DesktopGroupTextHalo}"
+                           Background="Transparent" Foreground="{DynamicResource DesktopGroupText}"
                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                            LineStackingStrategy="BlockLineHeight" LineHeight="15" MaxHeight="30" />
             </Grid>
@@ -69,12 +69,12 @@
                     <RowDefinition Height="38" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Image Source="{Binding LargeIcon, Mode=OneTime}" Width="36" Height="36"
+                <Image Source="{Binding LargeIcon}" Width="36" Height="36"
                        RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"
                        HorizontalAlignment="Center" IsHitTestVisible="False" />
                 <TextBlock x:Name="TileName" Grid.Row="1" Text="{Binding Name}" TextAlignment="Center"
                            HorizontalAlignment="Center" VerticalAlignment="Top" Padding="2,0"
-                           Effect="{DynamicResource DesktopGroupTextHalo}"
+                           Background="Transparent" Foreground="{DynamicResource DesktopGroupText}"
                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                            LineStackingStrategy="BlockLineHeight" LineHeight="14" MaxHeight="28" />
             </Grid>
@@ -99,12 +99,12 @@
                     <ColumnDefinition Width="26" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Image Source="{Binding Icon, Mode=OneTime}" Width="24" Height="24"
+                <Image Source="{Binding Icon}" Width="24" Height="24"
                        RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"
                        HorizontalAlignment="Left" IsHitTestVisible="False" />
                 <TextBlock Grid.Column="1" x:Name="TileName" Text="{Binding Name}" Margin="6,0,4,0"
                            VerticalAlignment="Center" HorizontalAlignment="Left"
-                           Effect="{DynamicResource DesktopGroupTextHalo}"
+                           Background="Transparent" Foreground="{DynamicResource DesktopGroupText}"
                            TextTrimming="CharacterEllipsis" />
             </Grid>
         </Border>

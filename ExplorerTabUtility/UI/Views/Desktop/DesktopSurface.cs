@@ -60,6 +60,19 @@ internal sealed class DesktopSurface
     }
 
 
+    internal bool IsUnderCursor()
+    {
+        const uint rootWindow = 2;
+        return WinApi.GetCursorPos(out var cursor)
+            && GetAncestor(WindowFromPoint(cursor), rootWindow) == Host;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(Point point);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint flags);
+
     public bool RequestIconToggle() => IsAlive
         && WinApi.PostMessage(Icons, WinApi.WM_COMMAND, 0x7402, 0);
 
@@ -86,7 +99,7 @@ internal sealed class DesktopSurface
 
         // HWND insert-after refers to the previous window in top-to-bottom order.
         // Keep the group directly above the desktop layer, below ordinary windows.
-        var aboveDesktop = FindInsertAfter();
+        var aboveDesktop = raise ? FindInsertAfter() : 0;
         var flags = WinApi.SWP_NOACTIVATE | NoOwnerZOrder;
         if (!raise || WinApi.GetWindow(handle, PreviousWindow) == aboveDesktop)
             flags |= WinApi.SWP_NOZORDER;

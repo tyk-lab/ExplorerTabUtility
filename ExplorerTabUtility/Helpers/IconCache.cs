@@ -28,6 +28,12 @@ internal sealed class IconCache
     private readonly BoundedCache<(DateTime Stamp, string? Target)> _links = new();
 
     public BitmapSource? GetIcon(string path, bool directory, bool exists, bool extraLarge = false)
+        => GetIconCore(path, directory, exists, extraLarge, stamp: null);
+
+    internal BitmapSource? GetScannedIcon(string path, bool directory, DateTime stamp, bool extraLarge)
+        => GetIconCore(path, directory, exists: true, extraLarge, stamp);
+
+    private BitmapSource? GetIconCore(string path, bool directory, bool exists, bool extraLarge, DateTime? stamp)
     {
         var extension = Path.GetExtension(path);
         var shortcut = extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase);
@@ -35,8 +41,8 @@ internal sealed class IconCache
             || shortcut
             || extension.Equals(".ico", StringComparison.OrdinalIgnoreCase);
         var key = exists ? (specific ? path : extension) : "<missing>" + (directory ? "<directory>" : extension);
-        if (exists && !directory && specific)
-            key += "|" + File.GetLastWriteTimeUtc(path).Ticks;
+        if (exists && specific && (!directory || stamp.HasValue))
+            key += "|" + (stamp ?? File.GetLastWriteTimeUtc(path)).Ticks;
         if (extraLarge)
             key = "<large>" + key;
         if (_icons.TryGet(key, out var cached))
@@ -162,7 +168,11 @@ internal sealed class IconCache
         if (!path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
             return null;
 
-        var stamp = File.GetLastWriteTimeUtc(path);
+        return GetScannedLinkTarget(path, File.GetLastWriteTimeUtc(path));
+    }
+
+    internal string? GetScannedLinkTarget(string path, DateTime stamp)
+    {
         if (_links.TryGet(path, out var cached) && cached.Stamp == stamp)
             return cached.Target;
 

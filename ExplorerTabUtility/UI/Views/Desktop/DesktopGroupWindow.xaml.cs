@@ -19,6 +19,7 @@ public partial class DesktopGroupWindow : Window
     private readonly DesktopGroupViewModel _viewModel;
     private readonly DispatcherTimer _rollTimer;
     private readonly DispatcherTimer _titleClickTimer;
+    private readonly DispatcherTimer _searchTimer;
     private readonly Stopwatch _rollTime = new();
     private int _rollStart, _rollEnd, _visibleHeight;
     private ContextMenu? _menu;
@@ -42,6 +43,11 @@ public partial class DesktopGroupWindow : Window
     {
         _manager = manager;
         _viewModel = viewModel;
+        _searchTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(120)
+        };
+        _searchTimer.Tick += (_, _) => ApplySearch();
         InitializeComponent();
         if (!Group.Appearance.EnableBlur)
         {
@@ -53,9 +59,9 @@ public partial class DesktopGroupWindow : Window
 
         DataContext = viewModel;
 
-        _rollTimer = new DispatcherTimer(DispatcherPriority.Render)
+        _rollTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(16)
+            Interval = TimeSpan.FromMilliseconds(33)
         };
         _rollTimer.Tick += Roll_Tick;
         _titleClickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime()) };
@@ -222,7 +228,8 @@ public partial class DesktopGroupWindow : Window
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName?.Length > 0)
+        if (e.PropertyName?.Length > 0 && e.PropertyName != nameof(DesktopGroupViewModel.MappingStatus)
+            && e.PropertyName != nameof(DesktopGroupViewModel.OverflowCount))
             return;
 
         MappingNotice.Visibility = _viewModel.MappingStatus == null ? Visibility.Collapsed : Visibility.Visible;
@@ -376,6 +383,7 @@ public partial class DesktopGroupWindow : Window
         _closed = true;
         _rollTimer.Stop();
         _titleClickTimer.Stop();
+        _searchTimer.Stop();
         if (_menu != null)
             _menu.IsOpen = false;
 

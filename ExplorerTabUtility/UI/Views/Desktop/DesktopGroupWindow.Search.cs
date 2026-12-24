@@ -41,8 +41,20 @@ public partial class DesktopGroupWindow
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        _viewModel.SetSearch(((TextBox)sender).Text);
-        if (Tiles.Template.FindName("ResultsScrollViewer", Tiles) is ScrollViewer scroll)
+        if (string.IsNullOrWhiteSpace(((TextBox)sender).Text))
+            ApplySearch();
+        else
+        {
+            _searchTimer.Stop();
+            _searchTimer.Start();
+        }
+    }
+
+    private void ApplySearch()
+    {
+        _searchTimer.Stop();
+        _viewModel.SetSearch(SearchBox.Text);
+        if (Tiles?.Template?.FindName("ResultsScrollViewer", Tiles) is ScrollViewer scroll)
             scroll.ScrollToTop();
     }
 
@@ -68,6 +80,8 @@ public partial class DesktopGroupWindow
         else if (e.Key == Key.Enter && SearchBox.IsKeyboardFocused)
         {
             e.Handled = true;
+            if (_searchTimer.IsEnabled)
+                ApplySearch();
             if (_viewModel.FirstVisibleItem is { } item)
                 OpenPath(item.Path);
         }

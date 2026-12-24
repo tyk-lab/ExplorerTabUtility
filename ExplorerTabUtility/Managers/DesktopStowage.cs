@@ -49,6 +49,42 @@ internal sealed class DesktopStowage
             && !SamePath(parent, _commonDesktop) && !SamePath(Path.GetFileName(path), HiddenFolder);
     }
 
+    internal bool IsManagedItem(string path)
+    {
+        var folder = Path.GetDirectoryName(path);
+        if (folder == null || !Guid.TryParse(Path.GetFileName(folder), out _))
+            return false;
+
+        var root = Path.GetDirectoryName(folder);
+        return (SamePath(root, _localRoot) || (_desktop.Length != 0
+                && SamePath(root, Path.Combine(_desktop, HiddenFolder))))
+            && IsPlainDirectory(folder) && IsPlainDirectory(root!);
+    }
+
+    internal bool DesktopNameIsOccupied(string path)
+    {
+        var name = Path.GetFileName(path);
+        return (_desktop.Length != 0 && ReadAttributes(Path.Combine(_desktop, name)) != null)
+            || (_commonDesktop.Length != 0 && ReadAttributes(Path.Combine(_commonDesktop, name)) != null);
+    }
+
+    internal bool ForgetMovedItem(DesktopGroupModel group, GroupItem item, string source, Action changed)
+    {
+        if (!item.IsStowedFromDesktop || !group.Items.Contains(item) || !SamePath(item.TargetPath, source)
+            || !IsManagedItem(source) || ReadAttributes(source) != null)
+            return false;
+
+        // The Shell already moved the item. Only update our reference and its empty container.
+        group.Items.Remove(item);
+        changed();
+        DeleteIfEmpty(Path.GetDirectoryName(source)!);
+        return true;
+    }
+
+    private static bool IsPlainDirectory(string path) =>
+        (ReadAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint))
+            == FileAttributes.Directory;
+
     internal void Stow(DesktopGroupModel group, GroupItem item, int index, Action save)
     {
         var source = item.TargetPath;

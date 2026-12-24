@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -18,6 +19,8 @@ public partial class DesktopGroupWindow
     private nint _handle;
     private DesktopMonitor _monitor = new();
     private DesktopMonitor _gestureMonitor = new();
+    private IReadOnlyList<DesktopMonitor>? _gestureMonitors;
+    private bool _resizing;
     private DesktopBounds _currentBounds = new(0, 0, 360, 280);
     private DesktopBounds _gestureBounds = new(0, 0, 360, 280);
     private PhysicalPoint _gestureOrigin;
@@ -144,6 +147,12 @@ public partial class DesktopGroupWindow
         }
     }
 
+    internal void DisplaySettingsChanged()
+    {
+        _gestureMonitors = null;
+        RestorePlacement();
+    }
+
     internal void RestorePlacement()
     {
         if (_geometryBusy)
@@ -199,7 +208,7 @@ public partial class DesktopGroupWindow
 
     private void SetColumns()
     {
-        if (_viewModel == null)
+        if (_viewModel == null || _resizing)
             return;
 
         // 列表固定单列；三档图标网格按各自单元格宽度自适应列数。
@@ -267,12 +276,13 @@ public partial class DesktopGroupWindow
             && Math.Abs(dy) < SystemParameters.MinimumVerticalDragDistance)
             return;
 
-        var monitors = DesktopSurface.ReadMonitors();
-        if (monitors.Count == 0)
+        if (_gestureMonitors is not { Count: > 0 } monitors)
             return;
 
         _moved = true;
-        _monitor = DesktopGroupPlacement.MonitorAt(monitors, point, _currentBounds);
+        var monitor = DesktopGroupPlacement.MonitorAt(monitors, point, _currentBounds);
+        var monitorChanged = !string.Equals(monitor.DeviceId, _monitor.DeviceId, StringComparison.Ordinal);
+        _monitor = monitor;
         var width = DesktopGroupPlacement.Scale(_gestureBounds.Width, _gestureMonitor.Dpi, _monitor.Dpi);
         var height = DesktopGroupPlacement.Scale(_gestureBounds.Height, _gestureMonitor.Dpi, _monitor.Dpi);
         var offsetX = DesktopGroupPlacement.Scale(_gestureOrigin.X - _gestureBounds.X,
@@ -281,8 +291,9 @@ public partial class DesktopGroupWindow
             _gestureMonitor.Dpi, _monitor.Dpi);
         _currentBounds = DesktopGroupPlacement.Fit(
             new DesktopBounds(point.X - offsetX, point.Y - offsetY, width, height), _monitor);
-        Position(Group.IsCollapsed ? CollapsedHeight : _currentBounds.Height, raise: true);
-        ApplyDpiScale();
+        Position(Group.IsCollapsed ? CollapsedHeight : _currentBounds.Height, raise: false);
+        if (monitorChanged)
+            ApplyDpiScale();
     }
 
     private void Header_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -321,12 +332,15 @@ public partial class DesktopGroupWindow
     private void ResizeGrip_DragStarted(object sender, DragStartedEventArgs e)
     {
         if (!Group.IsPinned && WinApi.GetCursorPos(out var origin))
+        {
+            _resizing = true;
             BeginGesture(origin);
+        }
     }
 
     private void ResizeGrip_DragDelta(object sender, DragDeltaEventArgs e)
     {
-        if (Group.IsPinned || !_geometryBusy || !WinApi.GetCursorPos(out var point))
+        if (Group.IsPinned || !_geometryBusy || _gestureMonitors == null || !WinApi.GetCursorPos(out var point))
             return;
 
         _moved = true;
@@ -350,6 +364,7 @@ public partial class DesktopGroupWindow
     private void BeginGesture(PhysicalPoint origin)
     {
         _geometryBusy = true;
+        _gestureMonitors = DesktopSurface.ReadMonitors();
         _moved = false;
         _gestureOrigin = origin;
         _gestureBounds = _currentBounds;
@@ -374,10 +389,16 @@ public partial class DesktopGroupWindow
         }
 
         _geometryBusy = false;
+        _gestureMonitors = null;
+        var resized = _resizing;
+        _resizing = false;
         if (_placementPending)
         {
             _placementPending = false;
             RestorePlacement();
         }
+
+        if (resized)
+            SetColumns();
     }
 }

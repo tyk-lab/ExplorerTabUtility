@@ -1,40 +1,25 @@
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using ExplorerTabUtility.Helpers;
 
 namespace ExplorerTabUtility.UI.Views.Desktop;
 
 internal static class FileTypeGroups
 {
     public static List<(string Title, List<GroupItemViewModel> Items)> Bucket(
-        List<GroupItemViewModel> ordered, IconCache icons)
+        List<GroupItemViewModel> ordered)
     {
-        return ordered.GroupBy(item => Classify(item, icons))
+        return ordered.GroupBy(Classify)
             .OrderBy(group => group.Key.Order)
             .Select(group => (group.Key.Title, group.ToList()))
             .ToList();
     }
 
-    private static (int Order, string Title) Classify(GroupItemViewModel item, IconCache icons)
+    private static (int Order, string Title) Classify(GroupItemViewModel item)
     {
-        if (item.IsDirectory)
+        if (item.IsDirectory || item.IsDirectoryLink)
             return (0, "文件夹");
 
-        var extension = item.Extension;
-        if (!item.Exists)
-        {
-            var name = GroupItemViewModel.GetName(item.Path, showExtension: true);
-            var dot = name.LastIndexOf('.');
-            if (dot >= 0)
-                extension = name.Substring(dot).ToLowerInvariant();
-        }
-
-        // Bucket runs on the UI dispatcher, which owns the Shell link cache and its COM calls.
-        if (extension == ".lnk" && Directory.Exists(icons.GetLinkTarget(item.Path)))
-            return (0, "文件夹");
-
-        return extension switch
+        return item.Extension switch
         {
             ".exe" or ".msi" or ".bat" or ".cmd" or ".ps1" or ".com" or ".appx" or ".msix"
                 => (1, "应用程序"),

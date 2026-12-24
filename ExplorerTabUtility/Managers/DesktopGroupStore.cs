@@ -82,7 +82,6 @@ internal sealed class DesktopGroupStore
             using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write))
             {
                 JsonSerializer.Serialize(stream, config, JsonOptions);
-                stream.Flush(flushToDisk: true);
             }
 
             if (File.Exists(_path))
