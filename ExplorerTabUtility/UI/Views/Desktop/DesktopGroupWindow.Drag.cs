@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using ExplorerTabUtility.Models.DesktopGroups;
 
 namespace ExplorerTabUtility.UI.Views.Desktop;
@@ -13,6 +14,9 @@ public partial class DesktopGroupWindow
     private GroupItemViewModel? _pressedItem;
     private Point _pressPoint;
     private InsertionMarker? _marker;
+    // DragEnter 一次求值缓存：DragOver 高频回调期间不再做跨进程 GetDataPresent/QueryGetData。
+    private bool _dragAccepted;
+    private bool _dragHasReference;
 
     private void Tiles_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -102,35 +106,53 @@ public partial class DesktopGroupWindow
         }
     }
 
-    private void Window_DragOver(object sender, DragEventArgs e)
+    private void Window_DragEnter(object sender, DragEventArgs e)
     {
-        _dragOver = true;
+        // 跨进程 GetDataPresent 只在进入窗口时做一次，DragOver 期间只读缓存。
         var drag = InternalDrag(e);
-        var hasReference = drag?.Group.GroupType == GroupType.CustomGroup;
-        var hasFiles = e.Data.GetDataPresent(DataFormats.FileDrop, autoConvert: false);
-        if (!hasReference && (drag != null || !hasFiles))
+        _dragHasReference = drag?.Group.GroupType == GroupType.CustomGroup;
+        _dragAccepted = _dragHasReference || (drag == null
+            && e.Data.GetDataPresent(DataFormats.FileDrop, autoConvert: false));
+        e.Handled = true;
+        if (!_dragAccepted)
         {
-            ClearInsertionMarker();
             e.Effects = DragDropEffects.None;
-            e.Handled = true;
             return;
         }
 
+        if (!_viewModel.IsPortal)
+            SetCollapsed(false);
+
+        ApplyDragFeedback(e);
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        _dragOver = true;
+        e.Handled = true;
+        if (!_dragAccepted)
+        {
+            ClearInsertionMarker();
+            e.Effects = DragDropEffects.None;
+            return;
+        }
+
+        ApplyDragFeedback(e);
+    }
+
+    private void ApplyDragFeedback(DragEventArgs e)
+    {
         if (_viewModel.IsPortal)
         {
             e.Effects = DragDropEffects.None;
             if (Notice.Visibility != Visibility.Visible)
                 ShowError("请在资源管理器中向映射目录添加文件。");
-        }
-        else
-        {
-            SetCollapsed(false);
-            e.Effects = hasReference ? InternalEffect(e.AllowedEffects) : DragDropEffects.Copy;
-            var tile = TileAt(e.OriginalSource as DependencyObject);
-            ShowInsertionMarker(tile, tile != null && e.GetPosition(tile).X >= tile.ActualWidth / 2);
+            return;
         }
 
-        e.Handled = true;
+        e.Effects = _dragHasReference ? InternalEffect(e.AllowedEffects) : DragDropEffects.Copy;
+        var tile = TileAt(e.OriginalSource as DependencyObject);
+        ShowInsertionMarker(tile, tile != null && e.GetPosition(tile).X >= tile.ActualWidth / 2);
     }
 
     private void Window_DragLeave(object sender, DragEventArgs e)
@@ -154,23 +176,34 @@ public partial class DesktopGroupWindow
         var tile = TileAt(e.OriginalSource as DependencyObject);
         var target = tile?.DataContext as GroupItemViewModel;
         var after = tile != null && e.GetPosition(tile).X >= tile.ActualWidth / 2;
-        RunInteraction(() =>
+        if (InternalDrag(e) is { } drag)
         {
-            if (InternalDrag(e) is { } drag)
-            {
-                if (drag.Group.GroupType != GroupType.CustomGroup)
-                    return;
+            if (drag.Group.GroupType != GroupType.CustomGroup)
+                return;
 
-                drag.HandledInternally = true;
-                _manager.MoveItem(drag.Group, Group, drag.Item, target?.Item, after);
-                e.Effects = InternalEffect(e.AllowedEffects);
-            }
-            else if (e.Data.GetData(DataFormats.FileDrop, autoConvert: false) is string[] paths)
-            {
-                _manager.AddPaths(Group, paths, target?.Item, after);
-                e.Effects = DragDropEffects.Copy;
-            }
-        });
+            drag.HandledInternally = true;
+            _manager.MoveItem(drag.Group, Group, drag.Item, target?.Item, after);
+            e.Effects = InternalEffect(e.AllowedEffects);
+            return;
+        }
+
+        // 外部拖入：必须在回调返回前拷出路径（OLE 数据对象随回调结束失效）。
+        // 收纳移动延后到后台优先级执行，让 explorer.exe 的拖放循环立即结束、光标即刻释放。
+        if (e.Data.GetData(DataFormats.FileDrop, autoConvert: false) is not string[] paths || paths.Length == 0)
+            return;
+
+        e.Effects = DragDropEffects.Copy;
+        var group = Group;
+        // 返回 Copy 表示源文件由本程序处理（异步 Stow 移动），explorer 不会删除源；
+        // 窗口在延后执行前关闭则放弃本次收纳，文件原样留在桌面，不丢数据。
+        // Normal 高于 Render/Input：Drop 回调一返回就执行收纳，让桌面图标尽快消失。
+        Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (_closed)
+                return;
+
+            RunInteraction(() => _manager.AddPaths(group, paths, target?.Item, after));
+        }));
     }
 
     private DesktopGroupItemDrag? InternalDrag(DragEventArgs e) =>
@@ -183,20 +216,37 @@ public partial class DesktopGroupWindow
     private void EndDropPreview()
     {
         _dragOver = false;
+        _dragAccepted = false;
+        _dragHasReference = false;
         ClearInsertionMarker();
     }
 
     private void ShowInsertionMarker(Border? tile, bool after)
     {
-        if (ReferenceEquals(_marker?.AdornedElement, tile) && _marker?.After == after)
-            return;
-
-        ClearInsertionMarker();
-        if (tile != null && AdornerLayer.GetAdornerLayer(tile) is { } layer)
+        Rect? line = null;
+        if (tile != null && Tiles.IsAncestorOf(tile))
         {
-            _marker = new InsertionMarker(tile, after);
+            // 插入线坐标换算到宿主（Tiles）坐标系，Adorner 只挂在 Tiles 上一次，
+            // 后续变更仅更新线位并 InvalidateVisual，不再 remove+add 触发布局失效。
+            var bounds = tile.TransformToAncestor(Tiles).TransformBounds(new Rect(tile.RenderSize));
+            line = new Rect(bounds.X + (after ? bounds.Width : 0), bounds.Y, 0, bounds.Height);
+        }
+
+        if (_marker == null)
+        {
+            if (line == null)
+                return;
+
+            var layer = AdornerLayer.GetAdornerLayer(Tiles);
+            if (layer == null)
+                return;
+
+            _marker = new InsertionMarker(Tiles);
             layer.Add(_marker);
         }
+
+        if (_marker.SetLine(line))
+            _marker.InvalidateVisual();
     }
 
     private void ClearInsertionMarker()
@@ -210,20 +260,33 @@ public partial class DesktopGroupWindow
 
     private sealed class InsertionMarker : Adorner
     {
-        public InsertionMarker(UIElement element, bool after) : base(element)
+        private Rect _line = Rect.Empty;
+
+        public InsertionMarker(UIElement element) : base(element)
         {
-            After = after;
             IsHitTestVisible = false;
         }
 
-        public bool After { get; }
+        /// <summary>更新插入线位置；返回是否有变化，调用方据此决定是否重绘。</summary>
+        public bool SetLine(Rect? line)
+        {
+            var next = line ?? Rect.Empty;
+            if (next == _line)
+                return false;
+
+            _line = next;
+            return true;
+        }
 
         protected override void OnRender(DrawingContext drawingContext)
         {
-            var brush = SystemColors.HighlightBrush;
-            var x = After ? AdornedElement.RenderSize.Width : 0;
-            drawingContext.DrawLine(new Pen(brush, 2), new Point(x, 1),
-                new Point(x, Math.Max(1, AdornedElement.RenderSize.Height - 1)));
+            if (_line.IsEmpty || _line.Height <= 0)
+                return;
+
+            var top = _line.Y + 1;
+            var bottom = Math.Max(top, _line.Y + _line.Height - 1);
+            drawingContext.DrawLine(new Pen(SystemColors.HighlightBrush, 2),
+                new Point(_line.X, top), new Point(_line.X, bottom));
         }
     }
 }

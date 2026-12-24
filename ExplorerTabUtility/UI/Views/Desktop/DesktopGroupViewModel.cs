@@ -263,7 +263,10 @@ internal sealed partial class DesktopGroupViewModel : INotifyPropertyChanged, ID
     {
         var previous = _items.ToLookup(item => item.PathKey, StringComparer.OrdinalIgnoreCase);
         var reused = new HashSet<GroupItemViewModel>();
-        var next = new List<GroupItemViewModel>(count > PortalLimit && IsPortal ? PortalLimit : count);
+        var limit = count > PortalLimit && IsPortal ? PortalLimit : count;
+        var next = new List<GroupItemViewModel>(limit);
+        var nextEntries = new List<Entry>(limit);
+        var nextKeys = new List<string>(limit);
         foreach (var entry in entries)
         {
             var key = PathKey(entry.Path);
@@ -273,9 +276,10 @@ internal sealed partial class DesktopGroupViewModel : INotifyPropertyChanged, ID
                 item.Item.ItemId == entry.Item.ItemId && !reused.Contains(item));
             item ??= candidates.FirstOrDefault(item => !reused.Contains(item));
             item ??= new GroupItemViewModel(_shell, _dispatcher, key);
-            item.Update(entry, Group.Appearance.ShowFileExtension);
             reused.Add(item);
             next.Add(item);
+            nextEntries.Add(entry);
+            nextKeys.Add(key);
         }
 
         foreach (var item in _items)
@@ -284,12 +288,21 @@ internal sealed partial class DesktopGroupViewModel : INotifyPropertyChanged, ID
                 item.Dispose();
         }
 
+        // 对账刷新（拖出复查、目录监视等）多数内容不变：条目等价时跳过整表行重建，
+        // 避免无效布局与分层窗口整窗重绘。对比必须发生在 Update 原地改写复用实例之前，
+        // 且同位置复用实例也要逐字段与新条目比对（重命名、修改时间/大小、lnk 类型等
+        // 会改变排序、分组与搜索结果，漏比会导致展示过期）。
+        var unchanged = PresentationUnchanged(next, nextEntries, nextKeys);
+        for (var index = 0; index < next.Count; index++)
+            next[index].Update(nextEntries[index], Group.Appearance.ShowFileExtension);
+
         _items = next;
         var countChanged = Count != count;
         var messageChanged = _mappingStatus != message;
         Count = count;
         _mappingStatus = message;
-        ApplyPresentation();
+        if (!unchanged)
+            ApplyPresentation();
         if (countChanged)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
@@ -299,6 +312,37 @@ internal sealed partial class DesktopGroupViewModel : INotifyPropertyChanged, ID
 
         if (messageChanged)
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MappingStatus)));
+    }
+
+    /// <summary>逐位置比对当前展示与新扫描条目的全部展示相关字段；调用时 _items 尚未被替换。</summary>
+    private bool PresentationUnchanged(List<GroupItemViewModel> next, List<Entry> nextEntries, List<string> nextKeys)
+    {
+        var current = _items;
+        if (current.Count != next.Count)
+            return false;
+
+        for (var index = 0; index < next.Count; index++)
+        {
+            var old = current[index];
+            var entry = nextEntries[index];
+            if (!string.Equals(old.PathKey, nextKeys[index], StringComparison.OrdinalIgnoreCase)
+                || old.Exists != entry.Exists || old.IsDirectory != entry.IsDirectory
+                || old.IsDirectoryLink != entry.IsDirectoryLink || old.Size != entry.Size)
+                return false;
+
+            var stamp = entry.Stamp;
+            if (old.Modified != (stamp == DateTime.MinValue ? stamp : stamp.ToLocalTime()))
+                return false;
+
+            var name = string.IsNullOrWhiteSpace(entry.Item.DisplayName)
+                ? GroupItemViewModel.GetName(entry.Item.OriginalDesktopPath ?? entry.Path,
+                    Group.Appearance.ShowFileExtension || entry.IsDirectory)
+                : entry.Item.DisplayName!;
+            if (!string.Equals(old.Name, name, StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
     }
 
     private static string PathKey(string path)

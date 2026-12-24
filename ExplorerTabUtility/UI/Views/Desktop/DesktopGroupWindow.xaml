@@ -5,7 +5,8 @@
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         ShowInTaskbar="False" ShowActivated="False" AllowDrop="True"
         PreviewKeyDown="Window_PreviewKeyDown" PreviewMouseDown="Window_PreviewMouseDown"
-        PreviewDragOver="Window_DragOver" PreviewDragLeave="Window_DragLeave" PreviewDrop="Window_Drop"
+        PreviewDragEnter="Window_DragEnter" PreviewDragOver="Window_DragOver"
+        PreviewDragLeave="Window_DragLeave" PreviewDrop="Window_Drop"
         MouseRightButtonUp="Window_MouseRightButtonUp" SizeChanged="Window_SizeChanged">
     <!--AllowsTransparency 会让窗口变成分层窗口，Win11 DWM 背景(亚克力/模糊)对分层窗口不生效，
         因此改用 WindowChrome + GlassFrameThickness=-1 把 DWM 玻璃帧扩展到整个客户区。-->
