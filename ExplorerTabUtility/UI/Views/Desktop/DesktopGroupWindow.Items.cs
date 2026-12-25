@@ -163,7 +163,12 @@ public partial class DesktopGroupWindow
         }
 
         menu.Items.Add(new Separator());
-        AddCommand(menu, "重命名分组", BeginTitleEdit);
+        AddCommand(menu, "重命名分组", () =>
+        {
+            menu.IsOpen = false;
+            // 等菜单完成焦点回退后再激活编辑框。
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(BeginTitleEdit));
+        });
         var appearance = new MenuItem { Header = "外观风格" };
         AddGlassStyleChoice(appearance, "柔灰玻璃", GlassStyle.Soft);
         AddGlassStyleChoice(appearance, "深色玻璃", GlassStyle.Dark);

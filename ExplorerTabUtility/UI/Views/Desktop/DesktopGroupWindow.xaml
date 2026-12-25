@@ -142,10 +142,8 @@
                     </Setter.Value>
                 </Setter>
             </Style>
-            <!-- 顶部小按钮容器：平时隐藏，鼠标移入窗口后 150ms 柔和淡入（IsWindowHovered 由
-                 WM_MOUSEMOVE/WM_MOUSELEAVE 驱动，分层与 DWM 两种窗口模式下行为一致） -->
+            <!-- 隐藏时释放标题栏宽度，悬停或搜索时为按钮留位并淡入。 -->
             <Style x:Key="HoverFadeButtons" TargetType="StackPanel">
-                <Setter Property="Opacity" Value="1" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="Orientation" Value="Horizontal" />
                 <Style.Triggers>
@@ -154,17 +152,12 @@
                             <Condition Binding="{Binding IsWindowHovered, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
                             <Condition Binding="{Binding Visibility, ElementName=SearchBar}" Value="Collapsed" />
                         </MultiDataTrigger.Conditions>
-                        <MultiDataTrigger.EnterActions>
-                            <BeginStoryboard>
-                                <Storyboard>
-                                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.35" />
-                                </Storyboard>
-                            </BeginStoryboard>
-                        </MultiDataTrigger.EnterActions>
+                        <Setter Property="Visibility" Value="Collapsed" />
                         <MultiDataTrigger.ExitActions>
                             <BeginStoryboard>
                                 <Storyboard>
-                                    <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15" />
+                                    <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1"
+                                                     Duration="0:0:0.15" FillBehavior="Stop" />
                                 </Storyboard>
                             </BeginStoryboard>
                         </MultiDataTrigger.ExitActions>
@@ -187,18 +180,24 @@
             <Grid x:Name="Header" Grid.Row="0" Background="Transparent" Margin="4,0"
                   MouseLeftButtonDown="Header_MouseLeftButtonDown" MouseMove="Header_MouseMove"
                   MouseLeftButtonUp="Header_MouseLeftButtonUp" LostMouseCapture="Header_LostMouseCapture">
-                <!-- 两侧等宽留白，给悬停按钮留出空间，同时将组名固定在卡片中心。 -->
-                <Grid Margin="90,0" ClipToBounds="True">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="1" Margin="6,0" ClipToBounds="True">
                     <TextBlock x:Name="TitleText" HorizontalAlignment="Center" VerticalAlignment="Center"
                                FontSize="15" FontWeight="Normal" Foreground="{DynamicResource DesktopGroupText}"
-                               TextTrimming="CharacterEllipsis" MouseLeftButtonDown="TitleText_MouseLeftButtonDown" />
+                               TextTrimming="CharacterEllipsis" ToolTipOpening="TitleText_ToolTipOpening"
+                               MouseLeftButtonDown="TitleText_MouseLeftButtonDown" />
                     <TextBox x:Name="TitleEditor" Visibility="Collapsed" FontWeight="Normal" FontSize="15"
-                             HorizontalAlignment="Stretch" MaxWidth="260" TextAlignment="Center"
+                             HorizontalAlignment="Stretch" TextAlignment="Center"
                              Background="{DynamicResource DesktopGroupHover}" BorderThickness="0"
                              Foreground="{DynamicResource DesktopGroupText}"
                              CaretBrush="{DynamicResource DesktopGroupText}" SelectionBrush="#4DFFFFFF"
                              Padding="6,2" VerticalAlignment="Center"
-                             LostFocus="TitleEditor_LostFocus" KeyDown="TitleEditor_KeyDown"
+                             LostFocus="TitleEditor_LostFocus" LostKeyboardFocus="TitleEditor_LostFocus"
+                             KeyDown="TitleEditor_KeyDown"
                              AutomationProperties.Name="分组标题编辑" />
                 </Grid>
                 <StackPanel Style="{StaticResource HoverFadeButtons}" HorizontalAlignment="Left">
@@ -206,7 +205,7 @@
                             FontFamily="Segoe MDL2 Assets" FontSize="12" FontWeight="Normal"
                             Style="{StaticResource GroupButton}" Click="FoldButton_Click" />
                 </StackPanel>
-                <StackPanel Style="{StaticResource HoverFadeButtons}" HorizontalAlignment="Right">
+                <StackPanel Grid.Column="2" Style="{StaticResource HoverFadeButtons}" HorizontalAlignment="Right">
                     <Button Content="&#xE721;" FontFamily="Segoe MDL2 Assets" ToolTip="搜索组内项 (Ctrl+F)"
                             AutomationProperties.Name="搜索组内项" Style="{StaticResource HeaderActionButton}"
                             Click="SearchButton_Click" />

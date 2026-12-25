@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace ExplorerTabUtility.UI.Views.Desktop;
@@ -60,6 +61,10 @@ public partial class DesktopGroupWindow
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (_editingTitle && (e.OriginalSource is not Visual source
+            || (source != TitleEditor && !TitleEditor.IsAncestorOf(source))))
+            CommitTitleEdit();
+
         // A deliberate click gives the desktop group keyboard focus without activating it on show.
         if (e.ChangedButton == MouseButton.Left && !IsActive)
             Activate();

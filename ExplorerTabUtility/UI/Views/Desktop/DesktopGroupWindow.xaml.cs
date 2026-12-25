@@ -248,6 +248,18 @@ public partial class DesktopGroupWindow : Window
 
     private int CollapsedHeight => DesktopGroupPlacement.Scale(DesktopGroupPlacement.HeaderHeight, 96, _monitor.Dpi);
 
+    private void TitleText_ToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        var dpi = VisualTreeHelper.GetDpi(TitleText);
+        var typeface = new Typeface(TitleText.FontFamily, TitleText.FontStyle,
+            TitleText.FontWeight, TitleText.FontStretch);
+        var text = new FormattedText(TitleText.Text, TitleText.Language.GetSpecificCulture(),
+            TitleText.FlowDirection, typeface, TitleText.FontSize, TitleText.Foreground, dpi.PixelsPerDip);
+
+        // 布局会将文字宽度取整到屏幕像素，比较时采用相同精度。
+        e.Handled = Math.Round(text.Width * dpi.DpiScaleX) <= TitleText.ActualWidth * dpi.DpiScaleX;
+    }
+
     private void TitleText_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount != 2)
@@ -264,12 +276,25 @@ public partial class DesktopGroupWindow : Window
             return;
 
         _titleClickTimer.Stop();
+        DesktopSurface.SetActivationAllowed(_handle, true);
+        if (!IsActive)
+            Activate();
+        if (!IsActive)
+        {
+            DesktopSurface.SetActivationAllowed(_handle, false);
+            return;
+        }
+
         _editingTitle = true;
         TitleEditor.Text = Group.Title;
         TitleText.Visibility = Visibility.Collapsed;
         TitleEditor.Visibility = Visibility.Visible;
+        TitleEditor.UpdateLayout();
         TitleEditor.Focus();
-        TitleEditor.SelectAll();
+        if (_editingTitle && Keyboard.Focus(TitleEditor) == TitleEditor)
+            TitleEditor.SelectAll();
+        else
+            CancelTitleEdit();
     }
 
     private void TitleEditor_KeyDown(object sender, KeyEventArgs e)
@@ -318,8 +343,15 @@ public partial class DesktopGroupWindow : Window
 
     private void EndTitleEdit()
     {
+        DesktopSurface.SetActivationAllowed(_handle, false);
         TitleEditor.Visibility = Visibility.Collapsed;
         TitleText.Visibility = Visibility.Visible;
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        CommitTitleEdit();
+        base.OnDeactivated(e);
     }
 
     private void FoldButton_Click(object sender, RoutedEventArgs e)

@@ -92,6 +92,15 @@ internal sealed class DesktopSurface
 
     public bool Owns(nint handle) => WinApi.GetWindow(handle, OwnerWindow) == Host;
 
+    internal static void SetActivationAllowed(nint handle, bool allowed)
+    {
+        if (handle == 0)
+            return;
+
+        var style = WinApi.GetWindowLong(handle, WinApi.GWL_EXSTYLE);
+        WinApi.SetWindowLong(handle, WinApi.GWL_EXSTYLE, allowed ? style & ~NoActivate : style | NoActivate);
+    }
+
     public bool Position(nint handle, DesktopBounds bounds, bool raise)
     {
         if (!IsAlive)
